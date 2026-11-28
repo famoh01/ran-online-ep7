@@ -42,7 +42,11 @@ jobs:
               "https://github.com/matheomedrana/Ran-Online-EP7-Complete-Files.git/info/lfs/objects/batch" \
               -H "Accept: application/vnd.git-lfs+json" \
               -H "Content-Type: application/vnd.git-lfs+json" \
+              -H "Authorization: token ${{ github.token }}" \
               -d @/tmp/req.json > /tmp/resp.json
+            if [ $failed -eq 0 ] && [ $resolved -eq 0 ] && ! grep -q '"href"' /tmp/resp.json; then
+              echo "::warning title=fetch batch sample::$(head -c 200 /tmp/resp.json)"
+            fi
             href=$(sed -n 's/.*"href":"\([^"]*\)".*/\1/p' /tmp/resp.json | head -1)
             if [ -n "$href" ]; then
               curl -sL --max-time 60 -o "$f" "$href" && resolved=$((resolved+1)) || failed=$((failed+1))
@@ -51,6 +55,11 @@ jobs:
             fi
           done < /tmp/reflist.txt
           echo "::warning title=fetch resolved::${resolved} resolved, ${failed} failed; sample: $(find . -name "DxAttBoneDataSaveLoad*" -type f | head -1 | xargs wc -c 2>/dev/null | awk '{print $1}') bytes"
+          if [ "$resolved" -eq 0 ]; then
+            git lfs pull --include="Lib_Engine/Meshs/DxAttBone*,Lib_Engine/Meshs/SAnimation*,Lib_Engine/Meshs/DxSkinAni*,Lib_Engine/Meshs/DxBoneCollector*,Lib_Engine/Meshs/DxSkinCharData*" 2>&1 | head -3 | while IFS= read -r l; do
+              echo "::warning title=fetch lfs-pull::${l:0:260}"
+            done
+          fi
 
       - name: Copy reference sources into the branch
         run: |
