@@ -34,6 +34,17 @@ jobs:
           git lfs pull --include="**/Lib_Engine/Meshs/*,**/RanClientLib/G-Logic/*" > /tmp/lfspull.log 2>&1
           echo "::warning title=fetch lfs-pull::rc=$? out=$(head -c 200 /tmp/lfspull.log | tr '\n' ' ')"
           echo "::warning title=fetch sample::$(find . -name "DxAttBoneDataSaveLoad*" -type f -exec wc -c {} \; 2>/dev/null | head -1) (path + bytes)"
+          # Fallback: the LFS batch API rejects anonymous/integration tokens for
+          # this repository ("Resource not accessible by integration").  The
+          # media CDN serves public LFS blobs without auth -- fetch per file.
+          while IFS= read -r f; do
+            head -c 10 "$f" | grep -q "version ht" || continue
+            rel=$(realpath --relative-to="$(pwd)" "$f")
+            enc=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$rel")
+            curl -sL --max-time 60 -o "$f" "https://media.githubusercontent.com/media/matheomedrana/Ran-Online-EP7-Complete-Files/main/$enc" || true
+            head -c 10 "$f" | grep -q "version ht" && echo "::warning title=fetch media miss::$rel"
+          done < /tmp/reflist.txt
+          echo "::warning title=fetch sample2::$(find . -name "DxAttBoneDataSaveLoad*" -type f -exec wc -c {} \; 2>/dev/null | head -1) (path + bytes after media fallback)"
 
       - name: Copy reference sources into the branch
         run: |
