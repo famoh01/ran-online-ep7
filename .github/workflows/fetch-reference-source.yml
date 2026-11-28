@@ -25,6 +25,7 @@ jobs:
 
       - name: Clone complete-files repo and resolve LFS pointers
         run: |
+          set +e   # implicit bash -e aborts on the non-pointer grep short-circuit
           export GIT_LFS_SKIP_SMUDGE=1
           git clone --depth 1 https://github.com/matheomedrana/Ran-Online-EP7-Complete-Files.git /tmp/refs || echo "::warning title=fetch clone failed::see logs"
           cd /tmp/refs
