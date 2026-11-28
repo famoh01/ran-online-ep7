@@ -28,11 +28,12 @@ jobs:
           export GIT_LFS_SKIP_SMUDGE=1
           git clone --depth 1 https://github.com/matheomedrana/Ran-Online-EP7-Complete-Files.git /tmp/refs || echo "::warning title=fetch clone failed::see logs"
           cd /tmp/refs
-          # git-lfs include patterns with a slash are anchored to the repo root;
-          # the tree lives under "(Source Code) .../...", so match by basename.
-          git lfs pull --include="DxAttBone*,SAnimation*,DxSkinAni*,DxBoneCollector*,DxSkinCharData*,GLCharacter*,GLCrow*" > /tmp/lfspull.log 2>&1
+          # git-lfs include patterns: the tree nests under a "(Source Code) ..."
+          # top-level dir, so anchor patterns with a leading ** (a bare name or
+          # a pattern with a slash matches only from the root).
+          git lfs pull --include="**/Lib_Engine/Meshs/*,**/RanClientLib/G-Logic/*" > /tmp/lfspull.log 2>&1
           echo "::warning title=fetch lfs-pull::rc=$? out=$(head -c 200 /tmp/lfspull.log | tr '\n' ' ')"
-          echo "::warning title=fetch sample::$(find . -name "DxAttBoneDataSaveLoad*" -type f | head -1 | xargs wc -c 2>/dev/null | awk '{print $1}') bytes on disk"
+          echo "::warning title=fetch sample::$(find . -name "DxAttBoneDataSaveLoad*" -type f -exec wc -c {} \; 2>/dev/null | head -1) (path + bytes)"
 
       - name: Copy reference sources into the branch
         run: |
