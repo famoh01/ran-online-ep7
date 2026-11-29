@@ -38,7 +38,7 @@ jobs:
             gdown "$fid" -O "/tmp/drive/$name.zip" > "/tmp/drive/$name.log" 2>&1
             rc=$?
             sz=$(wc -c < "/tmp/drive/$name.zip" 2>/dev/null || echo 0)
-            echo "::warning title=drive $name::rc=$rc size=$sz"
+            echo "::warning title=drive $name::rc=$rc size=$sz tail=$(tail -c 120 "/tmp/drive/$name.log" 2>/dev/null | tr '\n' ' ')"
           done
           mkdir -p /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server
           unzip -q -o main.zip -d /tmp/drive/x-main 2>/dev/null
@@ -53,24 +53,41 @@ jobs:
       - name: Copy loader sources into the branch
         run: |
           set -e
-          mkdir -p reference/attbone reference/ranclient-glogic
+          mkdir -p reference/attbone reference/ranclient-glogic reference/common reference/skeleton
+          # Full authentic tree listing (names only) so the format work can
+          # see exactly which sources exist in the distribution.
+          for root in /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server; do
+            find "$root" -type d -iname "Meshs" 2>/dev/null | head -1 | while IFS= read -r d; do
+              ls "$d" | head -60 | while IFS= read -r n; do echo "::notice title=meshs tree::$n"; done
+            done
+          done
           for root in /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server; do
             find "$root" -type f \( -iname "DxAttBone*" -o -iname "SAnimation*" \
               -o -iname "DxSkinCharData*" -o -iname "DxBoneCollector*" \
-              -o -iname "DxSkinAni*" -o -iname "SAnimContainer*" \) \
-              \( -name "*.cpp" -o -name "*.h" \) 2>/dev/null | head -60 | while IFS= read -r f; do
+              -o -iname "DxSkinAni*" -o -iname "SAnimContainer*" \
+              -o -iname "DxSkinPiece*" -o -iname "SkinMater*" \
+              -o -iname "EditorSkin*" -o -iname "DxSkeleton*" \
+              -o -iname "D3DIky*" -o -iname "DxAniBone*" \
+              -o -iname "DxFrameMesh*" -o -iname "DxViewPart*" \) \
+              \( -name "*.cpp" -o -name "*.h" \) 2>/dev/null | head -80 | while IFS= read -r f; do
                 cp -f "$f" "reference/attbone/$(basename "$f")"
             done
             find "$root" -type f \( -iname "GLCharacter*" -o -iname "GLChar*" \
               -o -iname "GLCrow*" \) \( -name "*.cpp" -o -name "*.h" \) 2>/dev/null | head -12 | while IFS= read -r f; do
                 cp -f "$f" "reference/ranclient-glogic/$(basename "$f")"
             done
+            find "$root" -type d -iname "Common" -path "*Lib_Engine*" 2>/dev/null | head -1 | while IFS= read -r d; do
+              find "$d" -maxdepth 1 -type f \( -name "*.cpp" -o -name "*.h" \) 2>/dev/null | head -40 | while IFS= read -r f; do
+                cp -f "$f" "reference/common/$(basename "$f")"
+              done
+            done
           done
           # Report real (non-pointer) sizes: a resolved copy is kilobytes, an
           # LFS pointer is ~130 bytes.
-          echo "::warning title=ref sizes::total=$(du -sb reference 2>/dev/null | cut -f1)B files=$(find reference -type f | wc -l)"
-          for f in $(ls reference/attbone 2>/dev/null | head -8); do
-            echo "::notice title=ref file::$(wc -c < reference/attbone/$f)B $f"
+          echo "::warning title=ref sizes::attbone=$(du -sb reference/attbone 2>/dev/null | cut -f1)B common=$(du -sb reference/common 2>/dev/null | cut -f1)B files=$(find reference -type f | wc -l)"
+          for f in DxSkinPiece.cpp DxSkinPieceContainer.cpp DxAttBoneDataSaveLoad.cpp CSerialFile.cpp; do
+            hit=$(find reference -name "$f" -type f 2>/dev/null | head -1)
+            echo "::warning title=key probe::$f -> $(wc -c < "$hit" 2>/dev/null || echo missing)B"
           done
 
       - name: Commit reference sources
