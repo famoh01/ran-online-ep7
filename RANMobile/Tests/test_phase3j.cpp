@@ -4257,13 +4257,14 @@ void TestSkinPieceNewWriterLayouts() {
     // buffer ends the effect section best-effort (like the original, which
     // deletes a failed effect and keeps the piece) instead of failing the
     // piece.  Metadata (mesh/materials/traces) stays complete; flag/tailValue
-    // are part of the unparsed remainder.  effSize lives at byte offset 265 in
-    // the authentic 0x0108 fixture (effectCount@253, TypeID@257, ver@261).
+    // are part of the unparsed remainder.  Byte map of the effect block in the
+    // authentic 0x0108 fixture: effectCount@257, TypeID@261, ver@265 (=0x0102),
+    // effSize@269 (=1108).
     {
         std::vector<uint8_t> mutated(
             RANMobile::AuthSamples::kAuthenticGainunCps,
             RANMobile::AuthSamples::kAuthenticGainunCps + RANMobile::AuthSamples::kAuthenticGainunCpsLen);
-        mutated[265] = 0xFF; mutated[266] = 0xFF; mutated[267] = 0x00; mutated[268] = 0x00;
+        mutated[269] = 0xFF; mutated[270] = 0xFF; mutated[271] = 0x00; mutated[272] = 0x00;
         RANMobile::ep7byte::Stream ms;
         ms.Attach(mutated, false);
         std::string ft; uint32_t fid2 = 0;
