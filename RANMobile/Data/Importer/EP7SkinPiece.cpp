@@ -19,8 +19,8 @@ constexpr uint32_t kVertexInfluenceVersion = 0x0101;
 // bounds so a malformed asset cannot trigger multi-gigabyte allocations.
 constexpr uint32_t kMaxPathString = 1024;        // MAX_PATH is 260 in Win32; be generous
 constexpr uint32_t kMaxMaterials = 64;
-constexpr uint32_t kMaxTraces = 512;
-constexpr uint32_t kMaxEffects = 256;
+constexpr uint32_t kMaxTraces = 4096;
+constexpr uint32_t kMaxEffects = 4096;
 
 bool ReadPathString(ep7byte::Stream& s, std::string& out, const char* what) {
     uint32_t len = 0;
@@ -140,26 +140,24 @@ EP7SkinPieceInfo ParseNewLayout(ep7byte::Stream& s, uint32_t /*version*/, EP7Ski
             // slot lengths sum EXACTLY to dwBLOCK; enforce that so a malformed
             // block cannot desynchronise the stream.
             std::string* slots[3] = {&mat.texture, &mat.textureSlot2, &mat.textureSlot3};
-            uint32_t consumed = 0;
+            // The original reads the slots purely by structure and NEVER validates
+            // them against dwBLOCK (that DWORD only backs the unknown-version skip
+            // path); CI showed 214 authentic files violating the exact-sum
+            // relation, so no such check here.
             for (int slot = 0; slot < 3; ++slot) {
                 uint32_t len = 0;
                 if (!s.ReadU32(len)) {
                     info.error = "truncated material texture length";
                     return info;
                 }
-                if (len > kMaxPathString || len > matBlock) {
-                    info.error = "material texture slot exceeds block size";
+                if (len > kMaxPathString) {
+                    info.error = "material texture name exceeds sanity limit";
                     return info;
                 }
                 if (len > 0 && !s.ReadFixedString(len, *slots[slot])) {
                     info.error = "truncated material texture name";
                     return info;
                 }
-                consumed += 4 + len;
-            }
-            if (consumed != matBlock) {
-                info.error = "material texture slots do not fill the block";
-                return info;
             }
             if (!s.ReadU32(mat.tailDword)) {
                 info.error = "truncated material tail dword";
@@ -238,32 +236,41 @@ EP7SkinPieceInfo ParseNewLayout(ep7byte::Stream& s, uint32_t /*version*/, EP7Ski
     }
     info.effectsPresent = (info.effectCount != 0);
     for (uint32_t i = 0; i < info.effectCount; ++i) {
-        // Self-describing effect block: TypeID, version, byte size, payload.
-        // Verified against the authentic 0x0108 sample (TypeID 26, ver 0x0102,
-        // size 1108).  The payload is skipped, never interpreted.
+        // Self-describing effect block: TypeID, version, byte size, payload
+        // (verified against the authentic 0x0108 sample).  Best-effort exactly
+        // like the original: a failed effect is deleted and the loop continues;
+        // the piece still loads with its metadata complete.  An overrun ends the
+        // section (the writer for these versions is not in the source snapshot,
+        // so the remainder is left unread rather than guessed).  Effects are
+        // cosmetic DxEffChar attachments; mesh/materials/traces above are the
+        // load-bearing data.
         uint32_t typeID = 0;
         uint32_t effVersion = 0;
         uint32_t effSize = 0;
         if (!s.ReadU32(typeID) || !s.ReadU32(effVersion) || !s.ReadU32(effSize)) {
-            info.error = "truncated effect block header";
-            return info;
+            info.effectsIncomplete = true;
+            break;
         }
         if (!s.Skip(effSize)) {
-            info.error = "effect block skip past end of buffer";
-            return info;
+            info.effectsIncomplete = true;
+            break;
         }
         ++info.effectsParsed;
     }
 
-    if (!s.ReadU32(info.flag)) {
-        info.error = "truncated piece flag";
-        return info;
+    // flag + trailing dword follow only when the effect section ran to
+    // completion; otherwise they stay part of the unparsed remainder.
+    if (!info.effectsIncomplete) {
+        if (!s.ReadU32(info.flag)) {
+            info.error = "truncated piece flag";
+            return info;
+        }
+        if (!s.ReadU32(info.tailValue)) {
+            info.error = "truncated piece tail dword";
+            return info;
+        }
+        info.hasTailValue = true;
     }
-    if (!s.ReadU32(info.tailValue)) {
-        info.error = "truncated piece tail dword";
-        return info;
-    }
-    info.hasTailValue = true;
 
     info.valid = true;
     return info;

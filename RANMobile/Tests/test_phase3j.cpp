@@ -4253,6 +4253,30 @@ void TestSkinPieceNewWriterLayouts() {
         (void)info;  // any outcome is acceptable except a crash
     }
 
+    // Degradation semantics: an effect block whose declared size overruns the
+    // buffer ends the effect section best-effort (like the original, which
+    // deletes a failed effect and keeps the piece) instead of failing the
+    // piece.  Metadata (mesh/materials/traces) stays complete; flag/tailValue
+    // are part of the unparsed remainder.  effSize lives at byte offset 265 in
+    // the authentic 0x0108 fixture (effectCount@253, TypeID@257, ver@261).
+    {
+        std::vector<uint8_t> mutated(
+            RANMobile::AuthSamples::kAuthenticGainunCps,
+            RANMobile::AuthSamples::kAuthenticGainunCps + RANMobile::AuthSamples::kAuthenticGainunCpsLen);
+        mutated[265] = 0xFF; mutated[266] = 0xFF; mutated[267] = 0x00; mutated[268] = 0x00;
+        RANMobile::ep7byte::Stream ms;
+        ms.Attach(mutated, false);
+        std::string ft; uint32_t fid2 = 0;
+        J_CHECK(ms.ReadFileType(ft, fid2));
+        const RANMobile::EP7SkinPieceInfo info2 = RANMobile::EP7SkinPieceReader::Parse(ms);
+        J_CHECK_MSG(info2.valid, info2.error);       // the piece is still usable
+        J_CHECK(info2.effectsIncomplete);
+        J_CHECK(info2.effectsParsed == 0u);
+        J_CHECK(!info2.hasTailValue);
+        J_CHECK(info2.materials.size() == 1u);       // metadata intact
+        J_CHECK(info2.materials[0].texture == "mob_gainun_d.dds");
+    }
+
     // Unadmitted new-writer versions stay rejected.
     {
         const std::vector<uint8_t> gainun(

@@ -201,6 +201,9 @@ struct EP7SkinPieceInfo {
     uint32_t effectCount = 0;         // declared in the file
     uint32_t effectsParsed = 0;       // effects are skipped, never interpreted
     bool effectsPresent = false;      // effect list non-empty
+    bool effectsIncomplete = false;   // effect section ended early (overrun):
+                                      // piece metadata is still complete and the
+                                      // piece is usable; flag/tailValue unread
     bool valid = false;
     std::string error;
 };
