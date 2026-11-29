@@ -42,6 +42,12 @@ public:
     LoginAuthState GetAuthState() const { return m_authState; }
     const std::string& GetStatusMessage() const { return m_statusMessage; }
     bool WantsExit() const { return m_exitRequested; }
+#ifndef NDEBUG
+    // B22: debug-only entry into the authentic character viewer (the boot itself
+    // is performed by the engine via the platform bridge callback).
+    bool ViewerRequested() const { return m_viewerRequested; }
+    void ClearViewerRequested() { m_viewerRequested = false; }
+#endif
     bool IsSettingsOpen() const { return m_showSettingsPanel; }
     bool IsExitConfirmOpen() const { return m_showExitConfirm; }
     bool IsSoundEnabled() const { return m_soundEnabled; }
@@ -77,6 +83,9 @@ private:
     LoginFocus m_focus = LoginFocus::None;
     LoginAuthState m_authState = LoginAuthState::Disconnected;
     std::string m_statusMessage = "DISCONNECTED";
+#ifndef NDEBUG
+    bool m_viewerRequested = false;  // B22 debug viewer entry
+#endif
     bool m_exitRequested = false;
 
     float m_screenW = 1280.0f;

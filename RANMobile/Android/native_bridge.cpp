@@ -42,20 +42,7 @@ static bool ViewerAssetResolve(void* userData, const std::string& name, std::vec
     if (!assets) return false;
     const std::string path = "ep7/" + name;
     AAsset* asset = AAssetManager_open(assets, path.c_str(), AASSET_MODE_BUFFER);
-    if (!asset) return false;
-    const off_t length = AAsset_getLength(asset);
-    outBytes.resize(static_cast<size_t>(length));
-    if (length > 0) {
-        const size_t got = AAsset_read(asset, outBytes.data(), static_cast<size_t>(length));
-        if (got != static_cast<size_t>(length)) {
-            AAsset_close(asset);
-            outBytes.clear();
-            return false;
-        }
-    }
-    AAsset_close(asset);
-    return true;
-}
+
 
 static std::string GetSelfTestMode(ANativeActivity* activity) {
     JNIEnv* env = nullptr;
@@ -277,6 +264,15 @@ static void ShowAndroidKeyboard(ANativeActivity* activity, bool show) {
     activity->vm->DetachCurrentThread();
 }
 
+#ifndef NDEBUG
+static bool BootViewerFromApp(void* ud) {
+    struct android_app* app = static_cast<struct android_app*>(ud);
+    if (!app || !app->activity || !app->userData) return false;
+    auto* ctx = static_cast<AndroidAppContext*>(app->userData);
+    return ctx->engine.StartCharacterPreview(&ViewerAssetResolve, app->activity->assetManager);
+}
+#endif
+
 static int32_t HandleInputEvent(struct android_app* app, AInputEvent* event) {
     auto* ctx = static_cast<AndroidAppContext*>(app->userData);
     if (!ctx || !ctx->engine.IsInitialized()) return 0;
@@ -346,6 +342,10 @@ extern "C" void android_main(struct android_app* state) {
     state->onInputEvent = HandleInputEvent;
     ctx_activity = state->activity;
     g_selfTestMode = GetSelfTestMode(state->activity);
+#ifndef NDEBUG
+    // B22: the debug login-screen VIEWER button boots through the APK bundle.
+    ctx.engine.SetViewerBoot(&BootViewerFromApp, state);
+#endif
     {
         JNIEnv* env = nullptr;
         if (state->activity->vm->AttachCurrentThread(&env, nullptr) == JNI_OK && env) {

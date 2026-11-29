@@ -171,6 +171,18 @@ void RANMobileEngine::Update(float deltaTime) {
     }
     if (m_loginScreen) {
         m_loginScreen->Update(deltaTime);
+#ifndef NDEBUG
+        if (m_loginScreen->ViewerRequested()) {
+            m_loginScreen->ClearViewerRequested();
+            if (m_viewerBootFn && m_viewerBootFn(m_viewerBootData)) {
+                // StartCharacterPreview switched to CharacterPreview; the login
+                // screen is not drawn while that state is active.
+            } else {
+                RANMobile::Logger::Info("RANMobileEngine",
+                                        "viewer: bundle unavailable -- staying on login");
+            }
+        }
+#endif
     }
     if (m_networkClient) {
         m_networkClient->Poll(deltaTime);

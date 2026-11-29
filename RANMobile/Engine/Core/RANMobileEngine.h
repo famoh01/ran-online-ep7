@@ -77,6 +77,15 @@ public:
     // Signature matches EP7CharacterLoader::AssetResolver / EP7CharacterScene::AssetResolver.
     using ViewerAssetResolver = bool (*)(void* userData, const std::string& name, std::vector<uint8_t>& outBytes);
     bool StartCharacterPreview(ViewerAssetResolver resolver, void* userData);
+
+    // B22: boot hook behind the debug login-screen VIEWER button.  The platform
+    // bridge registers it with the APK asset manager; returns false when the
+    // bundle is unavailable (the login path continues unchanged).
+    using ViewerBootFn = bool (*)(void* userData);
+    void SetViewerBoot(ViewerBootFn fn, void* userData) {
+        m_viewerBootFn = fn;
+        m_viewerBootData = userData;
+    }
     bool IsRunning() const { return m_running; }
 
     float GetTotalTime() const { return m_totalTime; }
@@ -104,5 +113,9 @@ private:
     std::unique_ptr<LoginScreen> m_loginScreen;
     std::unique_ptr<RANMobile::MobileHUD> m_mobileHUD;
     std::unique_ptr<RANMobile::EP7CharacterScene> m_characterScene;
+#ifndef NDEBUG
+    ViewerBootFn m_viewerBootFn = nullptr;   // B22 debug viewer entry
+    void* m_viewerBootData = nullptr;
+#endif
     EngineScreenState m_screenState = EngineScreenState::Login;
 };

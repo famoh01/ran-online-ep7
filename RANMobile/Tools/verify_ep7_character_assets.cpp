@@ -141,6 +141,14 @@ struct Counters {
 // and unsupported formats are accumulated in separate maps.
 std::map<std::string, uint32_t> g_failureReasons;
 std::map<std::string, uint32_t> g_unsupportedReasons;
+// B21: up to three authentic example paths per failure bucket, printed under the
+// aggregated count so no bucket is an anonymous number.
+std::map<std::string, std::vector<std::string>> g_failureExamples;
+
+void RememberFailureExample(const std::string& key, const std::string& path) {
+    auto& v = g_failureExamples[key];
+    if (v.size() < 3) v.push_back(path);
+}
 
 std::string ReasonKey(const std::string& detail) {
     // Keep the leading clause only; trailing numbers/paths vary per file.
@@ -157,7 +165,11 @@ void ReportOutcome(const char* kind, const std::string& path, Outcome outcome,
     const char* tag = outcome == Outcome::Pass ? " OK " : (outcome == Outcome::Fail ? "FAIL" : "UNSUP");
     std::printf("  [%s] %-10s %s%s%s\n", tag, kind, path.c_str(),
                 detail.empty() ? "" : " — ", detail.c_str());
-    if (outcome == Outcome::Fail) ++g_failureReasons[std::string(kind) + ": " + ReasonKey(detail)];
+    if (outcome == Outcome::Fail) {
+        const std::string key = std::string(kind) + ": " + ReasonKey(detail);
+        ++g_failureReasons[key];
+        RememberFailureExample(key, path);
+    }
     if (outcome == Outcome::Unsupported) ++g_unsupportedReasons[std::string(kind) + ": " + ReasonKey(detail)];
 }
 
@@ -674,6 +686,11 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--bundle-plan") == 0 && i + 2 < argc) {
             bundleDir = argv[++i];
             bundleChf = argv[++i];
+            // B22: when bundleChf contains commas it is a CANDIDATE LIST (substring
+            // per entry).  Each candidate is loaded through the production character
+            // loader and the first one that loads with at least one piece and no
+            // missing required asset is bundled; otherwise the best partial attempt
+            // is reported.  A single name keeps the historical behavior.
             bundleQuick = true;
         }
     }
@@ -759,7 +776,7 @@ int main(int argc, char** argv) {
                 // Bundle mode walks metadata only: extract what the bundle can use
                 // (textures + chf, which drive the selection) and skip full
                 // classification — the diagnostic job runs it separately.
-                if (!isTexture && !EndsWithNoCase(entry.name, ".chf")) continue;
+                if (!isTexture && !IsCharacterAssetName(entry.name)) continue;
                 std::vector<uint8_t> bytes;
                 if (!archive.Extract(entry, bytes)) continue;
                 if (isTexture) {
@@ -857,123 +874,174 @@ int main(int argc, char** argv) {
 #else
         mkdir(bundleDir.c_str(), 0777);
 #endif
-        std::string chfName;
-        for (const auto& kv : g_b18.entries) {
-            if (!EndsWithNoCase(kv.first, ".chf")) continue;
-            if (kv.first.find(bundleChf) == std::string::npos) continue;
-            chfName = kv.first;
-            break;
-        }
-        if (chfName.empty()) {
-            std::printf("\nbundle-plan: no .chf matching '%s' found in packs (cached entries: "
-                        "%zu, cacheBytes: %zu, cacheFull: %d)\n",
-                        bundleChf.c_str(), g_b18.entries.size(), g_b18.cacheBytes,
-                        g_b18.cacheFull ? 1 : 0);
-        } else {
-            std::map<std::string, std::vector<uint8_t>> written;
-            std::vector<std::string> requestedOrder;
-            std::pair<std::map<std::string, std::vector<uint8_t>>*, std::vector<std::string>*>
-                bundleCtx{&written, &requestedOrder};
+        // B22: candidate list (comma-separated substrings).  Each candidate is
+        // loaded through the PRODUCTION character loader (the same path the
+        // viewer uses); the first candidate that loads with at least one piece
+        // and no missing required asset wins; otherwise the first attempted
+        // candidate is kept and its gaps are reported honestly.
+        const std::string requiredExts[] = {".cps", ".x", ".skt", ".bin", ".cfg"};
+        std::string chosenChf;
+        std::map<std::string, std::vector<uint8_t>> written;
+        std::vector<std::string> requestedOrder;
+        std::vector<std::string> missedNames;
+        bool chosenLoaded = false;
+        uint32_t chosenPieces = 0;
+        bool attemptedAny = false;
+        std::string bundleCandidate;
+        RANMobile::EP7CharacterScene::AssetPtr chosenAsset;
+        size_t candidateStart = 0;
+        while (chosenChf.empty() && candidateStart <= bundleChf.size()) {
+            const size_t comma = bundleChf.find(',', candidateStart);
+            const std::string sub = bundleChf.substr(
+                candidateStart, comma == std::string::npos ? std::string::npos : comma - candidateStart);
+            candidateStart = (comma == std::string::npos) ? bundleChf.size() + 1 : comma + 1;
+            if (sub.empty()) continue;
+
+            std::string chfName;
+            for (const auto& kv : g_b18.entries) {
+                if (!EndsWithNoCase(kv.first, ".chf")) continue;
+                if (kv.first.find(sub) == std::string::npos) continue;
+                chfName = kv.first;
+                break;
+            }
+            if (chfName.empty()) {
+                std::printf("viewer-extract: candidate '%s' no .chf match in packs\n", sub.c_str());
+                continue;
+            }
+            attemptedAny = true;
+            bundleCandidate = sub;
+
+            written.clear();
+            requestedOrder.clear();
+            missedNames.clear();
+            struct BundleCtx {
+                std::map<std::string, std::vector<uint8_t>>* written;
+                std::vector<std::string>* order;
+                std::vector<std::string>* missed;
+            } bundleCtx{&written, &requestedOrder, &missedNames};
             RANMobile::EP7CharacterLoader loader;
             loader.SetResolver([](void* ud, const std::string& name, std::vector<uint8_t>& out) {
-                auto* ctx = static_cast<std::pair<std::map<std::string, std::vector<uint8_t>>*,
-                                                  std::vector<std::string>*>*>(ud);
+                auto* ctx = static_cast<BundleCtx*>(ud);
                 if (B18Resolve(name, out)) {
-                    (*ctx->first)[name] = out;
-                    ctx->second->push_back(name);
+                    (*ctx->written)[name] = out;
+                    ctx->order->push_back(name);
                     return true;
                 }
-                ctx->second->push_back(name);
+                ctx->order->push_back(name);
+                ctx->missed->push_back(name);
                 return false;
             }, &bundleCtx);
             std::vector<uint8_t> chfBytes;
             if (B18Resolve(chfName, chfBytes)) {
                 written[chfName] = chfBytes;
                 requestedOrder.push_back(chfName);
-                const RANMobile::EP7CharacterScene::AssetPtr asset =
-                    std::make_shared<RANMobile::EP7CharacterAsset>(
-                        loader.LoadCharacter(chfBytes, false));
-                std::printf("bundle-plan: chf '%s' loaded=%d pieces=%u\n", chfName.c_str(),
-                            asset->loaded ? 1 : 0, asset->pieceCount);
-                // Texture names via the production ladder (cps materials + .x subsets).
-                // B19 FIX: pieces is EMPTY when the .chf did not load (e.g. the
-                // documented unsupported-version gap) — indexing it without the
-                // loaded check was an out-of-bounds read (segfault).
-                for (uint32_t slot = 0;
-                     asset->loaded && slot < RANMobile::kEP7PieceSize; ++slot) {
-                    const RANMobile::EP7CharacterPiece& piece = asset->pieces[slot];
-                    if (!piece.loaded) continue;
-                    std::map<std::string, int> names;
-                    for (const auto& mat : piece.info.materials) {
-                        if (!mat.texture.empty()) names[mat.texture] = 1;
-                    }
-                    for (const auto& subset : piece.mesh.subsets) {
-                        if (!subset.texture.empty()) names[subset.texture] = 2;
-                    }
-                    for (const auto& kv : names) {
-                        std::vector<uint8_t> bytes;
-                        std::string hit;
-                        const std::string& n = kv.first;
-                        if (B18Resolve(n, bytes)) hit = n;
-                        const size_t dot = n.find_last_of('.');
-                        if (hit.empty() && dot != std::string::npos &&
-                            B18Resolve(n.substr(0, dot) + ".mtf", bytes)) {
-                            hit = n.substr(0, dot) + ".mtf";
-                        }
-                        if (hit.empty() && B18Resolve(n + ".mtf", bytes)) hit = n + ".mtf";
-                        if (!hit.empty() && written.find(hit) == written.end()) {
-                            written[hit] = bytes;
-                            requestedOrder.push_back(hit);
-                        }
+            }
+            const RANMobile::EP7CharacterScene::AssetPtr asset =
+                std::make_shared<RANMobile::EP7CharacterAsset>(
+                    loader.LoadCharacter(chfBytes, false));
+
+            size_t missingRequired = 0;
+            for (const auto& name : missedNames) {
+                for (const auto& ext : requiredExts) {
+                    if (EndsWithNoCase(name, ext.c_str())) {
+                        ++missingRequired;
+                        break;
                     }
                 }
-                // B19: the SkinObject.rcc .chf population is of parser-unsupported
-                // versions (documented B11 gap), so a loadable character normally does
-                // not exist and the loader records no material texture names.  Bundle
-                // the three smallest shipped textures anyway so the emulator harness
-                // can render ORIGINAL client texture bytes through the GPU pipeline.
-                {
-                    std::vector<std::pair<size_t, std::string>> texSizes;
-                    for (const auto& kv : g_b18.entries) {
-                        if (!EndsWithNoCase(kv.first, ".mtf") && !EndsWithNoCase(kv.first, ".dds")) continue;
-                        texSizes.emplace_back(kv.second.size(), kv.first);
+            }
+            std::printf("viewer-extract: candidate '%s' chf='%s' loaded=%d pieces=%u "
+                        "missingRequired=%zu\n",
+                        sub.c_str(), chfName.c_str(), asset->loaded ? 1 : 0,
+                        asset->pieceCount, missingRequired);
+            if (asset->loaded && asset->pieceCount > 0 && missingRequired == 0) {
+                chosenChf = chfName;
+                chosenLoaded = asset->loaded;
+                chosenPieces = asset->pieceCount;
+                chosenAsset = asset;
+                break;
+            }
+            if (chosenChf.empty() && (asset->loaded && asset->pieceCount > 0)) {
+                // Keep the best partial attempt; a later candidate may still be exact.
+                chosenChf = chfName;
+                chosenLoaded = asset->loaded;
+                chosenPieces = asset->pieceCount;
+                chosenAsset = asset;
+            }
+        }
+        if (!attemptedAny || chosenChf.empty()) {
+            std::printf("viewer-extract: NO LOADABLE CANDIDATE (candidates='%s', cached entries: "
+                        "%zu, cacheBytes: %zu, cacheFull: %d)\n",
+                        bundleChf.c_str(), g_b18.entries.size(), g_b18.cacheBytes,
+                        g_b18.cacheFull ? 1 : 0);
+        } else {
+            // Texture names from the ALREADY-LOADED production asset (its pieces
+            // recorded material names during the recording-resolver load).
+            const RANMobile::EP7CharacterScene::AssetPtr& asset = chosenAsset;
+            for (uint32_t slot = 0; asset && asset->loaded && slot < RANMobile::kEP7PieceSize; ++slot) {
+                const RANMobile::EP7CharacterPiece& piece = asset->pieces[slot];
+                if (!piece.loaded) continue;
+                std::map<std::string, int> names;
+                for (const auto& mat : piece.info.materials) {
+                    if (!mat.texture.empty()) names[mat.texture] = 1;
+                }
+                for (const auto& subset : piece.mesh.subsets) {
+                    if (!subset.texture.empty()) names[subset.texture] = 2;
+                }
+                for (const auto& kv : names) {
+                    std::vector<uint8_t> bytes;
+                    std::string hit;
+                    const std::string& n = kv.first;
+                    if (B18Resolve(n, bytes)) hit = n;
+                    const size_t dot = n.find_last_of('.');
+                    if (hit.empty() && dot != std::string::npos &&
+                        B18Resolve(n.substr(0, dot) + ".mtf", bytes)) {
+                        hit = n.substr(0, dot) + ".mtf";
                     }
-                    std::sort(texSizes.begin(), texSizes.end());
-                    for (size_t k = 0; k < texSizes.size() && k < 3; ++k) {
-                        if (written.find(texSizes[k].second) != written.end()) continue;
-                        std::vector<uint8_t> bytes;
-                        if (B18Resolve(texSizes[k].second, bytes)) {
-                            written[texSizes[k].second] = bytes;
-                            requestedOrder.push_back(texSizes[k].second);
-                        }
+                    if (hit.empty() && B18Resolve(n + ".mtf", bytes)) hit = n + ".mtf";
+                    if (!hit.empty() && written.find(hit) == written.end()) {
+                        written[hit] = bytes;
+                        requestedOrder.push_back(hit);
                     }
                 }
-                std::sort(requestedOrder.begin(), requestedOrder.end());
-                requestedOrder.erase(std::unique(requestedOrder.begin(), requestedOrder.end()),
-                                     requestedOrder.end());
-                size_t totalBytes = 0;
-                bool allWritten = true;
-                for (const auto& name : requestedOrder) {
-                    const auto it = written.find(name);
-                    if (it == written.end()) continue;
-                    const std::string path = bundleDir + "/" + name;
-                    std::FILE* f = std::fopen(path.c_str(), "wb");
-                    if (!f) {
-                        allWritten = false;
-                        continue;
-                    }
-                    std::fwrite(it->second.data(), 1, it->second.size(), f);
-                    std::fclose(f);
-                    totalBytes += it->second.size();
+            }
+            std::sort(requestedOrder.begin(), requestedOrder.end());
+            requestedOrder.erase(std::unique(requestedOrder.begin(), requestedOrder.end()),
+                                 requestedOrder.end());
+            size_t totalBytes = 0;
+            size_t writtenCount = 0;
+            for (const auto& name : requestedOrder) {
+                const auto it = written.find(name);
+                if (it == written.end()) continue;
+                const std::string path = bundleDir + "/" + name;
+                std::FILE* f = std::fopen(path.c_str(), "wb");
+                if (!f) continue;
+                std::fwrite(it->second.data(), 1, it->second.size(), f);
+                std::fclose(f);
+                totalBytes += it->second.size();
+                ++writtenCount;
+            }
+            std::FILE* manifest = std::fopen((bundleDir + "/manifest.txt").c_str(), "wb");
+            if (manifest) {
+                for (const auto& name : requestedOrder) std::fprintf(manifest, "%s\n", name.c_str());
+                std::fclose(manifest);
+            }
+            // Slice 1's viewer resolver reads viewer_manifest.txt (character entry).
+            std::FILE* viewerManifest = std::fopen((bundleDir + "/viewer_manifest.txt").c_str(), "wb");
+            if (viewerManifest) {
+                std::fprintf(viewerManifest, "%s\n", chosenChf.c_str());
+                std::fclose(viewerManifest);
+            }
+            std::printf("viewer-extract: bundle chf=%s files=%zu/%zu bytes=%zu complete=%d -> %s\n",
+                        chosenChf.c_str(), writtenCount, requestedOrder.size(), totalBytes,
+                        (chosenLoaded && chosenPieces > 0) ? 1 : 0, bundleDir.c_str());
+            if (!missedNames.empty()) {
+                std::printf("viewer-extract: missing (NOT FOUND IN SOURCE) count=%zu\n",
+                            missedNames.size());
+                size_t shown = 0;
+                for (const auto& name : missedNames) {
+                    if (shown++ >= 8) break;
+                    std::printf("viewer-extract: missing %s\n", name.c_str());
                 }
-                std::FILE* manifest = std::fopen((bundleDir + "/manifest.txt").c_str(), "wb");
-                if (manifest) {
-                    for (const auto& name : requestedOrder) std::fprintf(manifest, "%s\n", name.c_str());
-                    std::fclose(manifest);
-                }
-                std::printf("bundle-plan: %zu files, %zu bytes -> %s (allWritten=%d)\n",
-                            requestedOrder.size(), totalBytes, bundleDir.c_str(),
-                            allWritten ? 1 : 0);
             }
         }
     }
@@ -1311,6 +1379,12 @@ int main(int argc, char** argv) {
         std::printf("\nfailure reasons (aggregated, so none are lost to log/annotation caps):\n");
         for (const auto& [reason, count] : g_failureReasons) {
             std::printf("  %4u x %s\n", count, reason.c_str());
+            const auto ex = g_failureExamples.find(reason);
+            if (ex != g_failureExamples.end()) {
+                std::printf("        ex:");
+                for (const auto& name : ex->second) std::printf(" %s", name.c_str());
+                std::printf("\n");
+            }
         }
     }
 

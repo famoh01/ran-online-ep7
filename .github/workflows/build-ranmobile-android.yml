@@ -72,24 +72,44 @@ jobs:
           echo "no verify log"
           exit 0
         fi
-        grep "^  cps-dump:" phase3j_authentic_assets.log 2>/dev/null | head -8 |
+        grep "^  cps-dump:" phase3j_authentic_assets.log 2>/dev/null | head -3 |
           while IFS= read -r fdl; do
             echo "::warning title=cps dump (B21)::${fdl#*  }"
           done
-        grep "^  skel-dump" phase3j_authentic_assets.log 2>/dev/null | head -7 |
+        grep "^  skel-dump" phase3j_authentic_assets.log 2>/dev/null | head -3 |
           while IFS= read -r fdl; do
             echo "::warning title=skeleton dump (B21)::${fdl#*  }"
           done
-        grep "^  bin-w: " phase3j_authentic_assets.log 2>/dev/null | head -4 |
+        grep "^  bin-w: " phase3j_authentic_assets.log 2>/dev/null | head -2 |
           while IFS= read -r fdl; do
             echo "::warning title=bin window (B21)::${fdl#*  }"
           done
-        grep -E '^ +[0-9]+ x ' phase3j_authentic_assets.log 2>/dev/null | head -10 |
+        exit 0
+
+    - name: Failure buckets (B21)
+      if: always()
+      run: |
+        if [ ! -f phase3j_authentic_assets.log ]; then
+          echo "no verify log"
+          exit 0
+        fi
+        grep -E '^ +[0-9]+ x ' phase3j_authentic_assets.log 2>/dev/null | head -8 |
           while IFS= read -r rl; do
             echo "::warning title=failure bucket::${rl#*  }"
           done
         exit 0
-
+    - name: Failure examples (B21)
+      if: always()
+      run: |
+        if [ ! -f phase3j_authentic_assets.log ]; then
+          echo "no verify log"
+          exit 0
+        fi
+        grep -E '^        ex:' phase3j_authentic_assets.log 2>/dev/null | head -8 |
+          while IFS= read -r rl; do
+            echo "::warning title=failure example::${rl}"
+          done
+        exit 0
     - name: Dump cps 0x0110+ evidence (B21)
       if: always()
       run: |
@@ -115,6 +135,32 @@ jobs:
     steps:
     - name: Checkout Repository
       uses: actions/checkout@v4
+    - name: Download & Extract Original EP7 Client Data (ran-ep7-full-v1)
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: "mkdir -p external/ep7_release/original external/ep7_release/client_original\ngh release download ran-ep7-full-v1 \\\n  --repo famoh01/ran-online-ep7 \\\n  --pattern \"RAN-EP7-Client-TH.zip.part*\" \\\n  --dir external/ep7_release/original\ncat external/ep7_release/original/RAN-EP7-Client-TH.zip.part00 \\\n    external/ep7_release/original/RAN-EP7-Client-TH.zip.part01 \\\n    > external/ep7_release/original/RAN-EP7-Client-TH.zip\nunzip -q -o external/ep7_release/original/RAN-EP7-Client-TH.zip -d external/ep7_release/client_original\n"
+    - name: Build verify tool (arm64 bundle selection)
+      run: "g++ -std=c++17 -Wall -Wextra -Werror \\\n  RANMobile/Data/Importer/EP7Animation.cpp \\\n  RANMobile/Data/Importer/EP7CharacterFile.cpp \\\n  RANMobile/Data/Importer/EP7RccArchive.cpp \\\n  RANMobile/Data/Importer/EP7Skeleton.cpp \\\n  RANMobile/Data/Importer/EP7SkinPiece.cpp \\\n  RANMobile/Data/Importer/EP7SkinnedMesh.cpp \\\n  RANMobile/Data/Importer/EP7TextureDecoder.cpp \\\n  RANMobile/Data/Importer/EP7XFile.cpp \\\n  RANMobile/Engine/Core/Logger.cpp \\\n  RANMobile/Engine/Renderer/MobileRenderer.cpp \\\n  RANMobile/Engine/Camera/MobileCamera.cpp \\\n  RANMobile/Engine/Scene/EP7CharacterScene.cpp \\\n  RANMobile/Engine/Animation/EP7SkinAniControl.cpp \\\n  RANMobile/Tools/verify_ep7_character_assets.cpp \\\n  -o verify_ep7_character_assets\n"
+    - name: Select authentic character files for the APK bundle (B22 candidates)
+      run: 'mkdir -p bundle
+
+        ./verify_ep7_character_assets external/ep7_release/client_original --max-files 20000 --bundle-plan bundle "gainun,athena,police,raikan,trickboom,gbox" || true
+
+        ls -la bundle/
+
+        [ -f bundle/viewer_manifest.txt ] || echo "::warning::no viewer bundle this round (viewer falls back to login)"
+
+        '
+    - name: Copy authentic files into APK assets
+      run: 'mkdir -p RANMobile/Android/app/src/main/assets/ep7auth
+
+        cp bundle/* RANMobile/Android/app/src/main/assets/ep7auth/ 2>/dev/null || true
+
+        ls -la RANMobile/Android/app/src/main/assets/ep7auth/ || true
+
+        du -sh RANMobile/Android/app/src/main/assets/ep7auth/ || true
+
+        '
     - name: Setup Android NDK
       uses: nttld/setup-ndk@v1
       id: setup-ndk
@@ -171,10 +217,10 @@ jobs:
       run: "mkdir -p external/ep7_release/original external/ep7_release/client_original\ngh release download ran-ep7-full-v1 \\\n  --repo famoh01/ran-online-ep7 \\\n  --pattern \"RAN-EP7-Client-TH.zip.part*\" \\\n  --dir external/ep7_release/original\ncat external/ep7_release/original/RAN-EP7-Client-TH.zip.part00 \\\n    external/ep7_release/original/RAN-EP7-Client-TH.zip.part01 \\\n    > external/ep7_release/original/RAN-EP7-Client-TH.zip\nunzip -q -o external/ep7_release/original/RAN-EP7-Client-TH.zip -d external/ep7_release/client_original\n"
     - name: Build verify tool
       run: "g++ -std=c++17 -Wall -Wextra -Werror \\\n  RANMobile/Data/Importer/EP7Animation.cpp \\\n  RANMobile/Data/Importer/EP7CharacterFile.cpp \\\n  RANMobile/Data/Importer/EP7RccArchive.cpp \\\n  RANMobile/Data/Importer/EP7Skeleton.cpp \\\n  RANMobile/Data/Importer/EP7SkinPiece.cpp \\\n  RANMobile/Data/Importer/EP7SkinnedMesh.cpp \\\n  RANMobile/Data/Importer/EP7TextureDecoder.cpp \\\n  RANMobile/Data/Importer/EP7XFile.cpp \\\n  RANMobile/Engine/Core/Logger.cpp \\\n  RANMobile/Engine/Renderer/MobileRenderer.cpp \\\n  RANMobile/Engine/Camera/MobileCamera.cpp \\\n  RANMobile/Engine/Scene/EP7CharacterScene.cpp \\\n  RANMobile/Engine/Animation/EP7SkinAniControl.cpp \\\n  RANMobile/Tools/verify_ep7_character_assets.cpp \\\n  -o verify_ep7_character_assets\n"
-    - name: Select authentic character files for the APK bundle
+    - name: Select authentic character files for the APK bundle (B22 candidates)
       run: 'mkdir -p bundle
 
-        ./verify_ep7_character_assets external/ep7_release/client_original --bundle-plan bundle "" || true
+        ./verify_ep7_character_assets external/ep7_release/client_original --bundle-plan bundle "gainun,athena,police,raikan,trickboom,gbox" || true
 
         ls -la bundle/
 
@@ -245,6 +291,34 @@ jobs:
         \ ! -f gpu_selftest.json ]; then\n  echo \"::error::verdict never retrieved within 600s (launch saw chunks: the app completed but adb wedged, or the poll failed)\"\n  \"$ADB\" logcat -d -b crash 2>/dev/null | tail -n 25 | while IFS= read -r line; do echo \"::notice::crash|$line\"; done || true\n  \"$ADB\" logcat -d 2>/dev/null | grep -iE \"ranmobile|nativeactivity|linker|DEBUG|FATAL|AndroidRuntime|EGL|selftest|GLES\" | tail -n 50 | while IFS= read -r line; do echo \"::notice::log|$line\"; done || true\n  echo \"::notice::adb state: $(\"$ADB\" get-state 2>&1 | tr -d \"\\r\" || echo unreachable)\"\n  echo \"::notice::GPUSELFTEST_JSON chunks in buffer: $(\"$ADB\" logcat -d -s GPUSELFTEST_JSON 2>/dev/null | grep -c \"GPUSELFTEST_JSON: \" || echo 0)\"\n  fls=$(\"$ADB\" shell \"ls -la /data/user/0/com.famhawaii.ranmobile/files/ 2>&1\" 2>/dev/null | tr -d \"\\r\")\n  if [ -n \"$fls\" ]; then printf \"%s\\n\" \"$fls\" | while IFS= read -r line; do echo \"::notice::files|$line\"; done; else\
         \ echo \"::notice::files probe returned nothing (adb dead?)\"; fi\n  tail -n 15 emulator.log || true\n  exit 1\nfi\n\n# EVIDENCE PRIORITY: annotations are capped at 10 PER LEVEL per step - the\n# verdict JSON is the decisive evidence (it now embeds the driver's shader\n# compile/link info log), so emit it FIRST and compactly; skip noisy dumps.\n# ::notice budget here: install(1) + attempt(1) + json chunks (<=6) = 8/10.\njsonc=$(jq -c '{verdict, gl, tests, authenticTexture, authentic}' gpu_selftest.json 2>/dev/null || true)\nif [ -z \"$jsonc\" ]; then jsonc=$(tr -d '\\n\\t' < gpu_selftest.json); fi\nprintf '%s\\n' \"$jsonc\" | fold -w 900 -s > jsonchunks.txt || true\nni=0\nwhile IFS= read -r line; do\n  ni=$((ni + 1))\n  echo \"::notice::json$ni|$line\"\ndone < jsonchunks.txt\n# Pull the screenshot (root cat primary, run-as fallback).\n\"$ADB\" shell \"cat /data/user/0/com.famhawaii.ranmobile/files/gpu_selftest.ppm\" > gpu_selftest.ppm 2>/dev/null || true\nif ! grep -q \"P6\" gpu_selftest.ppm\
         \ 2>/dev/null; then\n  \"$ADB\" exec-out run-as com.famhawaii.ranmobile cat files/gpu_selftest.ppm > gpu_selftest.ppm 2>/dev/null || true\nfi\n\"$ADB\" logcat -d > emulator-logcat.txt || true\nverdict=$(python3 -c \"import json;print(json.load(open('gpu_selftest.json'))['verdict'])\" 2>/dev/null || echo UNKNOWN)\nrenderer=$(python3 -c \"import json;print(json.load(open('gpu_selftest.json')).get('gl',{}).get('renderer',''))\" 2>/dev/null || echo \"\")\necho \"GPU renderer: $renderer\"\necho \"GPU selftest verdict: $verdict\" >> \"$GITHUB_STEP_SUMMARY\"\necho \"GPU renderer: $renderer\" >> \"$GITHUB_STEP_SUMMARY\"\n# Per-test results as ::notice (uncounted; visible without artifact access).\nif [ \"$verdict\" != \"PASS\" ]; then\n  echo \"::error::GPU selftest verdict = $verdict (failing tests listed in the notices above)\"\n  exit 1\nfi\n"
+    - name: Run Character Viewer and capture screenshot (B22)
+      if: always()
+      env:
+        ANDROID_HOME: /usr/local/lib/android/sdk
+      run: |
+        ADB="$ANDROID_HOME/platform-tools/adb"
+        "$ADB" get-state >/dev/null 2>&1 || { echo "::warning::emulator gone before viewer run"; exit 0; }
+        "$ADB" shell am force-stop com.famhawaii.ranmobile >/dev/null 2>&1 || true
+        "$ADB" logcat -c >/dev/null 2>&1 || true
+        "$ADB" shell am start -n com.famhawaii.ranmobile/android.app.NativeActivity --es viewer 1 >/dev/null 2>&1 || true
+        sleep 25
+        "$ADB" exec-out screencap -p > viewer_emulator.png 2>/dev/null || true
+        sz=$(wc -c < viewer_emulator.png 2>/dev/null || echo 0)
+        echo "viewer screenshot bytes: $sz"
+        if [ "$sz" -lt 20000 ]; then
+          echo "::warning::viewer screenshot suspiciously small ($sz bytes)"
+        fi
+        "$ADB" logcat -d 2>/dev/null | grep -E "viewer:|RANMobileEngine|FATAL|SIGSEGV" | tail -n 8 | tac > viewer-log.txt || true
+        while IFS= read -r line; do echo "::notice::viewer|$line"; done < viewer-log.txt || true
+        exit 0
+    - name: Upload viewer evidence (B22)
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: android-emulator-viewer
+        path: |
+          viewer_emulator.png
+          viewer-log.txt
     - name: Dump app logcat diagnostics
       if: always()
       env:
