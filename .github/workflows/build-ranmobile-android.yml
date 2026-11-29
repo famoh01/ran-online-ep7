@@ -228,6 +228,13 @@ jobs:
 
         ls -la bundle/ || true
 
+        ZIP=external/ep7_release/original/RAN-EP7-Client-TH.zip
+        if [ -f "$ZIP" ]; then
+          unzip -l "$ZIP" 2>/dev/null | grep -ciE "[.]x$|[.]skt$" > xcount.txt || true
+          echo "::warning title=zip probe::x/skt entries in zip: $(cat xcount.txt 2>/dev/null || echo 0)"
+          unzip -l "$ZIP" 2>/dev/null | grep -iE "b_athena|b_mob_gainun|b_npc_police|b_raikan" | head -4 | while IFS= read -r l; do echo "::warning title=zip skeleton::${l:0:280}"; done
+        fi
+
         [ -f bundle/viewer_manifest.txt ] || echo "::warning::no viewer bundle this round (viewer falls back to login)"
 
         '
