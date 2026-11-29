@@ -1,4 +1,4 @@
-name: Fetch reference source (B21 round 6: Google Drive channel)
+name: "Fetch reference source (B21 round 6 - Google Drive channel)"
 
 # The .abf / .bin loader classes (DxAttBone*, SAnimation*, DxSkinCharData)
 # exist only in external copies of the original EP7 source.  Every Git-hosted
