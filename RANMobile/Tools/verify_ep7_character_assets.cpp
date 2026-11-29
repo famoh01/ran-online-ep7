@@ -112,8 +112,12 @@ bool IsInCharacterDataPath(const std::string& path) {
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return lower.find("/data/animation/") != std::string::npos ||
            lower.find("/data/character/") != std::string::npos ||
+           lower.find("/data/skeleton/") != std::string::npos ||
+           lower.find("/data/skinobject/") != std::string::npos ||
            lower.find("\\data\\animation\\") != std::string::npos ||
-           lower.find("\\data\\character\\") != std::string::npos;
+           lower.find("\\data\\character\\") != std::string::npos ||
+           lower.find("\\data\\skeleton\\") != std::string::npos ||
+           lower.find("\\data\\skinobject\\") != std::string::npos;
 }
 
 // Outcome of verifying one asset. UNSUPPORTED is NOT a pass and NOT a failure: it means the
@@ -953,6 +957,18 @@ int main(int argc, char** argv) {
                         "missingRequired=%zu\n",
                         sub.c_str(), chfName.c_str(), asset->loaded ? 1 : 0,
                         asset->pieceCount, missingRequired);
+            {
+                size_t shown = 0;
+                for (const auto& name : missedNames) {
+                    if (shown++ >= 4) break;
+                    std::printf("viewer-extract: candidate '%s' missed %s (NOT FOUND IN SOURCE)\n",
+                                sub.c_str(), name.c_str());
+                }
+                if (asset && !asset->error.empty()) {
+                    std::printf("viewer-extract: candidate '%s' load error: %s\n",
+                                sub.c_str(), asset->error.c_str());
+                }
+            }
             if (asset->loaded && asset->pieceCount > 0 && missingRequired == 0) {
                 chosenChf = chfName;
                 chosenLoaded = asset->loaded;
