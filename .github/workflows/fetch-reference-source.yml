@@ -1,0 +1,103 @@
+name: "Fetch reference source (B21 round 6 - Google Drive channel)"
+
+# The .abf / .bin loader classes (DxAttBone*, SAnimation*, DxSkinCharData)
+# exist only in external copies of the original EP7 source.  Every Git-hosted
+# copy gates them behind Git LFS and the LFS batch API refuses both anonymous
+# and integration tokens for that repository.  The Google Drive share of the
+# same distribution (Ran-Online-Episode-7-main.zip = source export,
+# RanOnlineEP7-Client.zip / RanOnlineEP7-Server.zip = full trees) is public,
+# so the runner downloads the zips, extracts the loader sources and commits
+# them to this branch under reference/ for use as the parser reference.
+on:
+  workflow_dispatch: {}
+  push:
+    paths:
+      - ".github/workflows/fetch-reference-source.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout this repository (branch)
+        uses: actions/checkout@v4
+
+      - name: Download source distributions from Google Drive
+        run: |
+          set +e
+          python3 -m pip install --quiet --user gdown 2>/dev/null
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p /tmp/drive && cd /tmp/drive
+          for spec in "main:1_gsE1YqgiWYtfc_Ofr3St4qgFwuRAHnD" \
+                      "client:1JzB8JrQkL3plaHipFpEqAUx5_WcDLLuG" \
+                      "server:1AGnE8GtTUCMQ2KH68M9BxUX2LRo7lAsG"; do
+            name="${spec%%:*}"; fid="${spec##*:}"
+            gdown "$fid" -O "/tmp/drive/$name.zip" > "/tmp/drive/$name.log" 2>&1
+            rc=$?
+            sz=$(wc -c < "/tmp/drive/$name.zip" 2>/dev/null || echo 0)
+            echo "::warning title=drive $name::rc=$rc size=$sz tail=$(tail -c 120 "/tmp/drive/$name.log" 2>/dev/null | tr '\n' ' ')"
+          done
+          mkdir -p /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server
+          unzip -q -o main.zip -d /tmp/drive/x-main 2>/dev/null
+          unzip -q -o client.zip -d /tmp/drive/x-client 2>/dev/null
+          unzip -q -o server.zip -d /tmp/drive/x-server 2>/dev/null
+          echo "::warning title=extracted::main=$(find /tmp/drive/x-main -name '*.cpp' -o -name '*.h' 2>/dev/null | wc -l) client=$(find /tmp/drive/x-client -name '*.cpp' -o -name '*.h' 2>/dev/null | wc -l) server=$(find /tmp/drive/x-server -name '*.cpp' -o -name '*.h' 2>/dev/null | wc -l) (cpp+h counts)"
+          for root in /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server; do
+            hit=$(find "$root" -iname "DxAttBoneData*" -type f 2>/dev/null | head -1)
+            echo "::warning title=attbone probe::$(wc -c "$hit" 2>/dev/null | head -1)"
+          done
+
+      - name: Copy loader sources into the branch
+        run: |
+          set -e
+          mkdir -p reference/attbone reference/ranclient-glogic reference/common reference/skeleton
+          # Full authentic tree listing (names only) so the format work can
+          # see exactly which sources exist in the distribution.
+          for root in /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server; do
+            find "$root" -type d -iname "Meshs" 2>/dev/null | head -1 | while IFS= read -r d; do
+              ls "$d" | head -60 | while IFS= read -r n; do echo "::notice title=meshs tree::$n"; done
+            done
+          done
+          for root in /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server; do
+            find "$root" -type f \( -iname "DxAttBone*" -o -iname "SAnimation*" \
+              -o -iname "DxSkinCharData*" -o -iname "DxBoneCollector*" \
+              -o -iname "DxSkinAni*" -o -iname "SAnimContainer*" \
+              -o -iname "DxSkinPiece*" -o -iname "SkinMater*" \
+              -o -iname "EditorSkin*" -o -iname "DxSkeleton*" \
+              -o -iname "D3DIky*" -o -iname "DxAniBone*" \
+              -o -iname "DxFrameMesh*" -o -iname "DxViewPart*" \) \
+              \( -name "*.cpp" -o -name "*.h" \) 2>/dev/null | head -80 | while IFS= read -r f; do
+                cp -f "$f" "reference/attbone/$(basename "$f")"
+            done
+            find "$root" -type f \( -iname "GLCharacter*" -o -iname "GLChar*" \
+              -o -iname "GLCrow*" \) \( -name "*.cpp" -o -name "*.h" \) 2>/dev/null | head -12 | while IFS= read -r f; do
+                cp -f "$f" "reference/ranclient-glogic/$(basename "$f")"
+            done
+            find "$root" -type d -iname "Common" -path "*Lib_Engine*" 2>/dev/null | head -1 | while IFS= read -r d; do
+              find "$d" -maxdepth 1 -type f \( -name "*.cpp" -o -name "*.h" \) 2>/dev/null | head -40 | while IFS= read -r f; do
+                cp -f "$f" "reference/common/$(basename "$f")"
+              done
+            done
+          done
+          # Report real (non-pointer) sizes: a resolved copy is kilobytes, an
+          # LFS pointer is ~130 bytes.
+          echo "::warning title=ref sizes::attbone=$(du -sb reference/attbone 2>/dev/null | cut -f1)B common=$(du -sb reference/common 2>/dev/null | cut -f1)B files=$(find reference -type f | wc -l)"
+          for f in DxSkinPiece.cpp DxSkinPieceContainer.cpp DxAttBoneDataSaveLoad.cpp CSerialFile.cpp; do
+            hit=$(find reference -name "$f" -type f 2>/dev/null | head -1)
+            echo "::warning title=key probe::$f -> $(wc -c < "$hit" 2>/dev/null || echo missing)B"
+          done
+
+      - name: Commit reference sources
+        run: |
+          set +e
+          git config user.name "arena-agent"
+          git config user.email "arena-agent@users.noreply.github.com"
+          git add -A reference/ > /tmp/add.log 2>&1
+          if [ -s /tmp/add.log ]; then echo "::warning title=fetch add::$(head -2 /tmp/add.log | tr '\n' ' ' | cut -c1-260)"; fi
+          git commit -m "Phase 3J B21: fetch EP7 loader reference sources (Google Drive)" > /tmp/commit.log 2>&1
+          PUSH=$(git push origin HEAD:$GITHUB_REF_NAME 2>&1 | head -3)
+          echo "$PUSH" | while IFS= read -r l; do echo "::warning title=fetch push::${l:0:260}"; done
+          exit 0

@@ -17,6 +17,14 @@ static bool HitRect(float x, float y, float rx, float ry, float rw, float rh) {
 
 void LoginScreen::HandleTouchDown(int pointerId, float x, float y) {
     m_activePointerId = pointerId;
+#ifndef NDEBUG
+    // B22: debug-only viewer entry -- a 48-unit corner touch target above every
+    // dialog so it stays reachable from every login state.
+    if (HitRect(x, y, 10.0f, 10.0f, 110.0f, 48.0f)) {
+        m_viewerRequested = true;
+        return;
+    }
+#endif
     float panelW = m_screenW * 0.46f;
     float panelH = m_screenH * 0.72f;
     float px = (m_screenW - panelW) * 0.5f;
@@ -149,6 +157,11 @@ void LoginScreen::Draw(RANMobile::MobileRenderer* renderer) {
 
     renderer->DrawUIQuad(0.0f, 0.0f, m_screenW, m_screenH, 0.05f, 0.12f, 0.28f, 1.0f);
     renderer->DrawUIText(36.0f, 28.0f, m_gameTitle, 1.3f, 1.0f, 0.85f, 0.25f, 1.0f);
+#ifndef NDEBUG
+    // B22: debug-only viewer button (48-unit touch target, theme-matched).
+    renderer->DrawUIQuad(10.0f, 10.0f, 110.0f, 48.0f, 0.10f, 0.55f, 0.35f, 0.95f);
+    renderer->DrawUIText(26.0f, 26.0f, "VIEWER", 0.95f, 1.0f, 1.0f, 1.0f, 1.0f);
+#endif
 
     renderer->DrawUIQuad(px, py, panelW, panelH, 0.06f, 0.11f, 0.22f, 0.90f);
     renderer->DrawUIQuad(px + 20.0f, py + 18.0f, panelW - 40.0f, 54.0f, 0.10f, 0.18f, 0.34f, 1.0f);
