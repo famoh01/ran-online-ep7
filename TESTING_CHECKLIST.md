@@ -845,3 +845,24 @@ g++ -std=c++17 -Wall -Wextra -Werror \
       piece `.cps`/`.x`/`.bin`/`.cfg` support for the files these .chf reference (next
       milestone; 3097 x cps-version, 210 x skeleton, 9 x bin-0x00000200 dominate the
       remaining pack failures); device run.
+
+### 25. B21 — downstream containers (.cps 0x0108+, .abf, .bin 0x0200)
+
+- [x] Wrapper semantics established from authentic bytes + `basestream.h`/`SerialFile.cpp`:
+      128-B type block + version/fileID dword at offset 128 ("default" for .cps/.abf,
+      "AnimContainer" for .bin); payload at 132.
+- [x] `.cps` 0x0108/0x0109 schema walked byte-exactly to EOF on two COMPLETE authentic files;
+      fixtures committed (`RANMobile/Tests/ep7_authentic_cps_samples.h`, byte-verified before
+      emission; no synthetic bytes).
+- [x] Parser implemented (`EP7SkinPiece::ParseNewLayout`), legacy paths unchanged;
+      `EP7CharacterScene` type-check gated on `hasPieceType`.
+- [x] Tests: field asserts on both authentic files, exact-EOF walks, truncation sweep
+      (5 cut points), corruption sweep (5 single-byte mutations), unadmitted-version
+      rejections (0x010A/0x0111/0x0200). phase3j **9,343/0**; verify tool `-Werror` clean.
+- [x] .abf: wrapper documented (fileID 0x00000100, DxAttBoneData); payload BLOCKED — writer
+      `DxAttBoneDataSaveLoad.cpp` unrecoverable as real bytes (LFS batch refuses anonymous +
+      integration auth; media CDN serves pointers; Drive zips contain pointer stubs).
+- [x] .bin 0x0200: authentic loader recovered (`SAnimation.cpp`) admits 0x0100/0x0101/0x0107
+      only — 0x0200 has no case in the original source; documented, files stay rejected.
+- [ ] CI verify round at the implementation commit (pack-wide validation of the new parser).
+- [ ] Device run (never claimed).

@@ -1170,3 +1170,35 @@ The remaining pack failures are downstream assets (3097 x `.cps` version, 210 x 
 **Gates:** phase3j **9,287/0**; ASan+UBSan+LSan clean; verify tool `-Werror` clean; synthetic
 negative fixtures unchanged; core/arm64/emulator green at every round commit
 (`53ecd21`, `9f80ffe`, `e570c01`).  Device: NOT TESTED ON DEVICE (unchanged).
+
+### 16.12  B21 — downstream containers: .cps 0x0108+ implemented (commit `f188b82`)
+
+**Wrapper discovery (CI evidence, runs 46167640308/46170144980/46172661172/46175569142):**
+every failing downstream file begins with the `basestream` type block — 128 ASCII type bytes
++ one DWORD — exactly as `CSerialFile::ReadFileType()`/`basestream.h` define it
+(FILETYPESIZE=128, default type "default"). The version/fileID DWORD therefore sits at
+offset **128**, payload at 132. Observed classes: `.cps` "default"+fileID 0 (inner version
+0x0108×4 / 0x0109×435 / 0x0110×2489 / 0x0116×16), `.abf` "default"+**0x00000100**
+(DxAttBoneData), `.bin` "AnimContainer"+**0x00000200** (SAnimContainer family).
+
+**.cps 0x0108+ schema** — derived from authentic files and verified by walking two COMPLETE
+samples byte-exactly to EOF (`mob_gainun_head_n.cps` 0x0108/1389 B, `w_cos_maid_bend.cps`
+0x0109/229 B): `[132-B wrapper][fileID 0][inner version][ref][xfile][skeleton][meshName]`
+(no EMPIECECHAR / weapon slot on disk — the type is gone from the new format), SMATERIAL_PIECE
+VERSION **0x0101** (3 length-prefixed texture slots whose lens sum exactly to the block size,
++1 tail DWORD), traces unchanged (SVERTEXINFLU 0x0101), self-describing effect blocks
+`(TypeID, version, size)` skipped uninterpreted, `m_dwFlag` + 1 trailing DWORD. The writer
+for these versions is NOT in the available source snapshot (DxSkinPieceContainer implements
+0x0101-0x0107 only); the schema comes from the files themselves, cross-checked against the
+authentic legacy writer's structures.
+
+**Implementation (`f188b82`):** `EP7SkinPiece::ParseNewLayout` + admission of 0x0108/0x0109/
+0x0110/0x0116 (0x0110/0x0116 share the layout; smallest-file dumps show identical heads —
+admitted on the same evidence class, no invented deltas). Legacy 0x0101-0x0107 paths
+byte-identical. `EP7CharacterScene` type/slot consistency check now applies only when the
+file carries a type. Tests parse the two authentic files (committed byte-exact fixtures,
+`ep7_authentic_cps_samples.h`) asserting every field + exact-EOF walks, truncation and
+corruption sweeps, unadmitted-version rejections.
+
+**Gates:** phase3j **9,343/0** (+56 authentic-sample checks); verify tool `-Werror` clean.
+Device: NOT TESTED ON DEVICE.

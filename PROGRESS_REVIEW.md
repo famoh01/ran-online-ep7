@@ -1388,3 +1388,11 @@ length-prefixed shape. Run 46162179669: ZERO admitted-version .chf failures; all
 non-0x0200 .chf parse; phase3j 9,287/0. Remaining: the 0x0200 encrypted container (43 files,
 the only .chf class left), downstream piece/skeleton/animation assets (3097 x cps-version +
 210 x skeleton dominate the remaining pack failures), device run.
+
+**B21 (commit `f188b82`):** the downstream-asset failures are the `basestream` type-block
+family: .cps 0x0108-0x0116 (2944 files), .abf DxAttBoneData 0x0100 (210), .bin
+AnimContainer 0x0200 (9). The .cps new-writer layout was decoded from authentic files
+(two complete samples walked byte-exactly) and implemented; the .abf writer source and the
+.bin 0x0200 loader are documented blockers (BLOCKERS.md §"Still unsupported"). phase3j
+9,343/0. Engine state: the mobile engine now parses every .cps class the packs ship except
+the 153 files whose version slot reads 0x0200 (encrypted-container class).

@@ -1032,6 +1032,22 @@ layout). Byte-exact fixtures assert the layout via 160-B-window round-trips; pha
   …), not player/NPC characters. Re-opening requires either the mobile crypt algorithm for
   this class or an authentic sample of the unencrypted layout.
 * **0x0105** — shipped by no authentic pack; layout unknown; rejected rather than guessed.
-* **Downstream assets** — the parsed .chf reference piece `.cps`, skeleton `.X` and animation
-  `.bin`/`.cfg` files; loading authentic characters end-to-end needs those to parse from the
-  same packs (`.cps` versions shipped by the pack are the next evidence question).
+* **.abf (210 files) — DxAttBoneData wrapper 0x00000100, payload BLOCKED.** The wrapper is
+  established from authentic files (128-B "default" type block + fileID 0x00000100), but the
+  writer class `DxAttBoneDataSaveLoad` was never recovered as real bytes: the complete-files
+  repo gates ALL files behind Git LFS and its LFS batch API refuses both anonymous and
+  integration tokens; the media CDN keeps serving pointers; the three Google Drive
+  distributions of the same source tree do not contain the file's real bytes (every copy in
+  main.zip/client.zip is a 129-130 B pointer stub). Without the writer's field order the
+  payload layout cannot be implemented without inventing it, which is prohibited. Re-opening
+  needs any authentic source tree carrying `Lib_Engine/Meshs/DxAttBoneDataSaveLoad.cpp` with
+  real bytes (e.g. a non-LFS fork or an un-gated archive).
+* **.bin 0x00000200 (9 files) — no authentic loader exists for this version.** The recovered
+  original `SAnimation.cpp` (45.9 KB, from the Drive distribution) admits 0x0100/0x0101/0x0107
+  only; 0x00000200 is absent from the authentic source AND its payload does not follow the
+  SAnimation/1.x stream (dword run at offset 132 decodes to no documented structure). The
+  mobile engine keeps the implemented 0x0100-0x0104 subset; 0x0200 stays rejected with this
+  documented reason.
+* **.cps 0x0200-typed entries (153) — same class as the .chf 0x0200 container** (version dword
+  0x0200 in the same offset-132 slot; high-entropy payload). No parser for this class exists
+  in any available source. The remaining 2,944 .cps files (0x0101-0x0116) parse.
