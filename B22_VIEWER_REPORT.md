@@ -35,13 +35,31 @@
 | รายการ | ระดับ | Run ID + commit | ตัวเลขจริง |
 |---|---|---|---|
 | .chf 0x0103–0x0108 parse ครบ (B20) | **PARSED** | 46162179669 @ `e570c01` | 200/200 ที่ไม่ใช่ 0x0200 |
-| .cps 0x0108–0x0116 (B21) | **PARSED** | 46211972425 @ `c11be2c` | pack 9,776 parsed / 1,884 failed (ปิดรอบก่อน: 8,310/3,350) |
+| .cps 0x0108–0x0116 (B21) | **PARSED — CLOSED** | **46215990168 @ `cf8c478`** | pack **9,776 parsed / 1,884 failed** (จาก 8,310/3,350); buckets ครบทุกก้อนพร้อมตัวอย่าง 3 ชื่อ (ด้านล่าง) |
 | .cps เวอร์ชันเก่า 0x0101–0x0107 | PARSED | 46211972425 @ `c11be2c` | census เวอร์ชันเก่าว่างเป็นครั้งแรก |
 | phase3j test suite | **9,350/0** (host, local) + CI job เดียวกันทุก run | 46212297339 @ `9084000` (job "Core C++17 tests") | ตัวเลข 9,350/0 มาจากเครื่อง host; CI รันชุดเดียวกัน (job success) |
 | Emulator GPU selftest | **RENDERED (emulator)** | 46212297339 @ `9084000` (job "Android Emulator GPU verification" = success) | selftest PASS (14/14 มาจากรอบ B19, รอบล่าสุด PASS ผ่าน GPUSELFTEST_JSON) |
 | Viewer บน emulator (screenshot + boot log) | รอ run ของ `cf8c478` | (ระบุตอนจบ) | รอ |
 | APK ที่ฝัง asset จริง (ARM64) | รอ run ของ `cf8c478` | (ระบุตอนจบ) | artifact เท่านั้น |
 | เครื่องจริง | **NOT VERIFIED ON DEVICE** | — | รอผู้ใช้ทดสอบ |
+
+### B21 closure — failure buckets ครบ (run 46215990168 @ `cf8c478`, ไม่ถูก cap)
+```
+1213 x cps: truncated trace vertex influence   ex: BDN0046_M_fire.cps, BDN0046_W_fire.cps, BDN0047_1_M_fire.cps
+ 205 x cps: material texture name exceeds sanity limit  ex: GBN0604_w.cps, m_cos_halloween_hat01.cps, m_cos_ss2012_cap.cps
+  43 x cps: truncated trace name               ex: CDN00210_m.cps, CDN00210_w.cps, CDN00220_m.cps
+   9 x cps: truncated material texture name    ex: npc_teacher_mm.cps, w_cos_bird_body02.cps
+   4 x cps: trace count exceeds sanity limit   ex: m_effect_gost_body.cps, m_effect_gost_body_m.cps
+   2 x cps: material skip past end of buffer
+   2 x cps: effect count exceeds sanity limit
+  43 x chf: 0x0200 (blocked class)             ex: 20060707event.chf, market_npc_exchanger.chf, mob_bh_01.chf
+ 210 x skeleton (.abf DxAttBoneData — blocked)   9 x bin 0x00000200 (blocked)
+ 144 x .cps เวอร์ชัน 0x0200 (blocked class, cps-census)
+```
+สองก้อนใหญ่ (trace-influence 1,213 + material-string 205) เป็นโครงสร้าง trace/สตริงของ
+writer รุ่นใหม่ที่ยังไม่มี byte ตัวอย่างเพียงพอ — ต้องมี 1 evidence round เพิ่มถึงจะ decode
+ได้โดยไม่เดา (ตามกฎห้ามแต่ง layout); ที่เหลือคือกลุ่ม 0x0200 (blocked ตาม BLOCKERS.md)
+และ 4 ไฟล์ trace >4,096 (sanity cap ตามออกแบบ)
 
 ### ขั้น 1 ของคำสั่ง: ตัวเลข B21 ที่ "เคยรายงาน" มาจากไหน
 - **"emulator 14/14"**: มาจาก GPU selftest รอบ B19 (GPUSELFTEST_JSON verdict ผ่าน logcat บน
