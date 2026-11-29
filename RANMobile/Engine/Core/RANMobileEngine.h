@@ -3,6 +3,7 @@
 #include <string>
 #include <memory>
 #include <cstdint>
+#include <vector>
 
 namespace RANMobile {
     class MobileRenderer;
@@ -67,6 +68,15 @@ public:
     RANMobile::EP7CharacterScene* GetCharacterScene() const { return m_characterScene.get(); }
 
     bool IsInitialized() const { return m_initialized; }
+
+    // B22 viewer boot: loads the authentic character bundled with the APK through
+    // `resolver` (manifest -> .chf -> referenced pieces/meshes/textures/animations),
+    // registers + spawns it and enters the CharacterPreview state directly (no
+    // login/server).  Returns false when the bundle is unavailable -- the caller
+    // then falls back to Start() and the normal login path stays untouched.
+    // Signature matches EP7CharacterLoader::AssetResolver / EP7CharacterScene::AssetResolver.
+    using ViewerAssetResolver = bool (*)(void* userData, const std::string& name, std::vector<uint8_t>& outBytes);
+    bool StartCharacterPreview(ViewerAssetResolver resolver, void* userData);
     bool IsRunning() const { return m_running; }
 
     float GetTotalTime() const { return m_totalTime; }

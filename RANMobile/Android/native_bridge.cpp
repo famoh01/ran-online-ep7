@@ -31,6 +31,32 @@ struct AndroidAppContext {
 static std::string g_selfTestMode;
 static bool g_selfTestDone = false;
 
+// B22 viewer mode: started with the intent extra "viewer" = "1" the app skips the
+// login screen and boots straight into the authentic-character viewer (the
+// character bundle ships inside the APK under assets/ep7/).  When the bundle is
+// missing the boot falls back to the normal login path.
+static bool g_viewerMode = false;
+
+static bool ViewerAssetResolve(void* userData, const std::string& name, std::vector<uint8_t>& outBytes) {
+    AAssetManager* assets = static_cast<AAssetManager*>(userData);
+    if (!assets) return false;
+    const std::string path = "ep7/" + name;
+    AAsset* asset = AAssetManager_open(assets, path.c_str(), AASSET_MODE_BUFFER);
+    if (!asset) return false;
+    const off_t length = AAsset_getLength(asset);
+    outBytes.resize(static_cast<size_t>(length));
+    if (length > 0) {
+        const size_t got = AAsset_read(asset, outBytes.data(), static_cast<size_t>(length));
+        if (got != static_cast<size_t>(length)) {
+            AAsset_close(asset);
+            outBytes.clear();
+            return false;
+        }
+    }
+    AAsset_close(asset);
+    return true;
+}
+
 static std::string GetSelfTestMode(ANativeActivity* activity) {
     JNIEnv* env = nullptr;
     if (activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) return "";
@@ -61,6 +87,8 @@ static std::string GetSelfTestMode(ANativeActivity* activity) {
 
 static ANativeActivity* ctx_activity = nullptr;   // B19 selftest target (valid during init)
 static std::string g_authAssetRoot;               // B19: optional adb-push root (unused on device path)
+
+// B22: reads one string intent extra through JNI ("viewer").
 
 static void InitEGL(AndroidAppContext* ctx, ANativeWindow* window) {
     const EGLint attribs[] = {
@@ -166,6 +194,13 @@ static void InitEGL(AndroidAppContext* ctx, ANativeWindow* window) {
         }
         ANativeActivity_finish(activity);
         return;
+    }
+    // B22 viewer boot: skip login when the intent requests it and the authentic
+    // character bundle is present; otherwise the normal login path runs.
+    if (g_viewerMode && ctx_activity) {
+        const bool booted = ctx->engine.StartCharacterPreview(&ViewerAssetResolve, ctx_activity->assetManager);
+        __android_log_print(ANDROID_LOG_INFO, "RANMobile", "viewer boot %s",
+                            booted ? "OK" : "unavailable -- login fallback");
     }
     ctx->engine.Start();
 }
@@ -311,6 +346,30 @@ extern "C" void android_main(struct android_app* state) {
     state->onInputEvent = HandleInputEvent;
     ctx_activity = state->activity;
     g_selfTestMode = GetSelfTestMode(state->activity);
+    {
+        JNIEnv* env = nullptr;
+        if (state->activity->vm->AttachCurrentThread(&env, nullptr) == JNI_OK && env) {
+            jclass actCls = env->GetObjectClass(state->activity->clazz);
+            jmethodID getIntent = env->GetMethodID(actCls, "getIntent", "()Landroid/content/Intent;");
+            jobject intent = getIntent ? env->CallObjectMethod(state->activity->clazz, getIntent) : nullptr;
+            if (intent) {
+                jclass intentCls = env->GetObjectClass(intent);
+                jmethodID getStr = env->GetMethodID(intentCls, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;");
+                jstring key = env->NewStringUTF("viewer");
+                jstring value = getStr ? static_cast<jstring>(env->CallObjectMethod(intent, getStr, key)) : nullptr;
+                if (value) {
+                    const char* c = env->GetStringUTFChars(value, nullptr);
+                    if (c) {
+                        g_viewerMode = (std::string(c) == "1");
+                        env->ReleaseStringUTFChars(value, c);
+                    }
+                    env->DeleteLocalRef(value);
+                }
+                env->DeleteLocalRef(key);
+            }
+            state->activity->vm->DetachCurrentThread();
+        }
+    }
     // Unconditional entry log: if this line is absent from logcat, the native
     // library never ran (activity start / library load failure upstream).
     __android_log_print(ANDROID_LOG_INFO, "RANMobile", "android_main entered, selftest=%s",

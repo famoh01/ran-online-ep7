@@ -36,6 +36,10 @@ android {
     sourceSets {
         main {
             manifest.srcFile '../AndroidManifest.xml'
+            // B22 viewer: authentic EP7 character bundle (extracted from the
+            // release pack by CI, committed at the repository root) ships inside
+            // the APK under assets/ep7/ for the viewer resolver.
+            assets.srcDirs = ['src/main/assets', '../../../../viewer-assets']
         }
     }
 

@@ -62,6 +62,84 @@ bool RANMobileEngine::LoadGameData(const std::string& path) {
     return m_gameDataLoader->LoadFromDirectory(path);
 }
 
+bool RANMobileEngine::StartCharacterPreview(ViewerAssetResolver resolver, void* userData) {
+    if (!m_initialized) {
+        RANMobile::Logger::Error("RANMobileEngine", "Cannot StartCharacterPreview() before Initialize()");
+        return false;
+    }
+    if (!m_characterScene || !m_camera) {
+        RANMobile::Logger::Error("RANMobileEngine", "CharacterPreview subsystems unavailable");
+        return false;
+    }
+
+    // Manifest: one .chf asset name per line (relative to the viewer asset root);
+    // the first non-empty, non-comment line is the boot character.
+    std::vector<uint8_t> manifest;
+    if (!resolver(userData, "viewer_manifest.txt", manifest) || manifest.empty()) {
+        RANMobile::Logger::Info("RANMobileEngine", "viewer: no viewer_manifest.txt in APK assets");
+        return false;
+    }
+    std::string manifestText(manifest.begin(), manifest.end());
+    std::string chfName;
+    {
+        std::string line;
+        for (char c : manifestText) {
+            if (c == '\n' || c == '\r') {
+                if (!line.empty() && line[0] != '#' && chfName.empty()) {
+                    chfName = line;
+                }
+                line.clear();
+            } else if (c != '\t') {
+                line.push_back(c);
+            }
+        }
+        if (chfName.empty() && !line.empty() && line[0] != '#') chfName = line;
+    }
+    if (chfName.empty()) {
+        RANMobile::Logger::Error("RANMobileEngine", "viewer: manifest has no character entry");
+        return false;
+    }
+
+    std::vector<uint8_t> chfBytes;
+    if (!resolver(userData, chfName, chfBytes) || chfBytes.empty()) {
+        RANMobile::Logger::Error("RANMobileEngine", "viewer: character bytes unavailable: " + chfName);
+        return false;
+    }
+
+    RANMobile::EP7CharacterLoader loader;
+    loader.SetResolver(resolver, userData);
+    const auto asset = std::make_shared<RANMobile::EP7CharacterAsset>(loader.LoadCharacter(chfBytes, false));
+    if (!asset->loaded) {
+        RANMobile::Logger::Error("RANMobileEngine",
+                                 "viewer: character load failed: " + asset->error);
+        return false;
+    }
+
+    // Texture resolver: same asset source; the scene applies the .mtf ladder.
+    m_characterScene->SetTextureResolver(resolver, userData);
+    if (!m_characterScene->RegisterAsset(asset)) {
+        RANMobile::Logger::Error("RANMobileEngine", "viewer: RegisterAsset rejected the character");
+        return false;
+    }
+    const uint32_t instanceId = m_characterScene->Spawn(asset, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (instanceId == 0) {
+        RANMobile::Logger::Error("RANMobileEngine", "viewer: Spawn failed");
+        return false;
+    }
+    if (!m_characterScene->PlayAnimationIndex(instanceId, 0)) {
+        m_characterScene->DefaultAnimation(instanceId);
+    }
+
+    m_screenState = EngineScreenState::CharacterPreview;
+    m_running = true;
+    RANMobile::Logger::Info("RANMobileEngine",
+        "viewer: booted " + chfName + " (bones=" + std::to_string(asset->boneCount) +
+        ", pieces=" + std::to_string(asset->pieceCount) +
+        ", triangles=" + std::to_string(asset->meshTriangleCount) +
+        ", clips=" + std::to_string(asset->clips.size()) + ")");
+    return true;
+}
+
 void RANMobileEngine::Start() {
     if (!m_initialized) {
         RANMobile::Logger::Error("RANMobileEngine", "Cannot Start() before Initialize()");
