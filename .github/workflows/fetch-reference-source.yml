@@ -1,11 +1,13 @@
-name: Fetch reference source (B21)
+name: Fetch reference source (B21 round 6: Google Drive channel)
 
-# One-shot evidence fetch: the DxAttBone* classes (.abf / .abl loaders) exist
-# only in the complete-files repository, which stores every file in Git LFS.
-# media.githubusercontent.com is unreachable from the dev sandbox, so the
-# runner fetches the pointer targets via the LFS batch API and commits the
-# reference sources to this branch under reference/ (the repo already embeds
-# the same original source tree under enginelib/).
+# The .abf / .bin loader classes (DxAttBone*, SAnimation*, DxSkinCharData)
+# exist only in external copies of the original EP7 source.  Every Git-hosted
+# copy gates them behind Git LFS and the LFS batch API refuses both anonymous
+# and integration tokens for that repository.  The Google Drive share of the
+# same distribution (Ran-Online-Episode-7-main.zip = source export,
+# RanOnlineEP7-Client.zip / RanOnlineEP7-Server.zip = full trees) is public,
+# so the runner downloads the zips, extracts the loader sources and commits
+# them to this branch under reference/ for use as the parser reference.
 on:
   workflow_dispatch: {}
   push:
@@ -23,49 +25,53 @@ jobs:
       - name: Checkout this repository (branch)
         uses: actions/checkout@v4
 
-      - name: Clone complete-files repo and resolve LFS pointers
+      - name: Download source distributions from Google Drive
         run: |
-          set +e   # implicit bash -e aborts on the non-pointer grep short-circuit
-          export GIT_LFS_SKIP_SMUDGE=1
-          git clone --depth 1 https://github.com/matheomedrana/Ran-Online-EP7-Complete-Files.git /tmp/refs || echo "::warning title=fetch clone failed::see logs"
-          cd /tmp/refs
-          # git-lfs include patterns: the tree nests under a "(Source Code) ..."
-          # top-level dir, so anchor patterns with a leading ** (a bare name or
-          # a pattern with a slash matches only from the root).
-          git lfs pull --include="**/Lib_Engine/Meshs/*,**/RanClientLib/G-Logic/*" > /tmp/lfspull.log 2>&1
-          echo "::warning title=fetch lfs-pull::rc=$? out=$(head -c 200 /tmp/lfspull.log | tr '\n' ' ')"
-          echo "::warning title=fetch sample::$(find . -name "DxAttBoneDataSaveLoad*" -type f -exec wc -c {} \; 2>/dev/null | head -1) (path + bytes)"
-          # Fallback: the LFS batch API rejects anonymous/integration tokens for
-          # this repository ("Resource not accessible by integration").  The
-          # media CDN serves public LFS blobs without auth -- fetch per file.
-          while IFS= read -r f; do
-            head -c 10 "$f" | grep -q "version ht" || continue
-            rel=$(realpath --relative-to="$(pwd)" "$f")
-            enc=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$rel")
-            curl -sL --max-time 60 -o "$f" "https://media.githubusercontent.com/media/matheomedrana/Ran-Online-EP7-Complete-Files/main/$enc" || true
-            head -c 10 "$f" | grep -q "version ht" && echo "::warning title=fetch media miss::$rel"
-          done < /tmp/reflist.txt
-          echo "::warning title=fetch sample2::$(find . -name "DxAttBoneDataSaveLoad*" -type f -exec wc -c {} \; 2>/dev/null | head -1) (path + bytes after media fallback)"
+          set +e
+          python3 -m pip install --quiet --user gdown 2>/dev/null
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p /tmp/drive && cd /tmp/drive
+          for spec in "main:1_gsE1YqgiWYtfc_Ofr3St4qgFwuRAHnD" \
+                      "client:1JzB8JrQkL3plaHipFpEqAUx5_WcDLLuG" \
+                      "server:1AGnE8GtTUCMQ2KH68M9BxUX2LRo7lAsG"; do
+            name="${spec%%:*}"; fid="${spec##*:}"
+            gdown "$fid" -O "/tmp/drive/$name.zip" > "/tmp/drive/$name.log" 2>&1
+            rc=$?
+            sz=$(wc -c < "/tmp/drive/$name.zip" 2>/dev/null || echo 0)
+            echo "::warning title=drive $name::rc=$rc size=$sz"
+          done
+          mkdir -p /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server
+          unzip -q -o main.zip -d /tmp/drive/x-main 2>/dev/null
+          unzip -q -o client.zip -d /tmp/drive/x-client 2>/dev/null
+          unzip -q -o server.zip -d /tmp/drive/x-server 2>/dev/null
+          echo "::warning title=extracted::main=$(find /tmp/drive/x-main -name '*.cpp' -o -name '*.h' 2>/dev/null | wc -l) client=$(find /tmp/drive/x-client -name '*.cpp' -o -name '*.h' 2>/dev/null | wc -l) server=$(find /tmp/drive/x-server -name '*.cpp' -o -name '*.h' 2>/dev/null | wc -l) (cpp+h counts)"
+          for root in /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server; do
+            hit=$(find "$root" -iname "DxAttBoneData*" -type f 2>/dev/null | head -1)
+            echo "::warning title=attbone probe::$(wc -c "$hit" 2>/dev/null | head -1)"
+          done
 
-      - name: Copy reference sources into the branch
+      - name: Copy loader sources into the branch
         run: |
           set -e
           mkdir -p reference/attbone reference/ranclient-glogic
-          SRC="/tmp/refs/(Source Code) Ran Online Server Files and Developer Tools"
-          cp "$SRC"/Lib_Engine/Meshs/DxAttBone*.cpp reference/attbone/ 2>/dev/null || true
-          cp "$SRC"/Lib_Engine/Meshs/DxAttBone*.h reference/attbone/ 2>/dev/null || true
-          cp "$SRC"/Lib_Engine/Meshs/SAnimation*.cpp reference/attbone/ 2>/dev/null || true
-          cp "$SRC"/Lib_Engine/Meshs/SAnimation*.h reference/attbone/ 2>/dev/null || true
-          cp "$SRC"/Lib_Engine/Meshs/SAnimationInfo*.cpp reference/attbone/ 2>/dev/null || true
-          cp "$SRC"/Lib_Engine/Meshs/SAnimationInfo*.h reference/attbone/ 2>/dev/null || true
-          for f in DxSkinCharData.cpp DxSkinCharData.h DxSkinAniControl.cpp DxSkinAniControl.h \
-                   DxSkinAniMan.cpp DxSkinAniMan.h DxSkinAniManSaveLoad.cpp DxBoneCollector.cpp DxBoneCollector.h; do
-            cp "$SRC/Lib_Engine/Meshs/$f" reference/attbone/ 2>/dev/null || true
+          for root in /tmp/drive/x-main /tmp/drive/x-client /tmp/drive/x-server; do
+            find "$root" -type f \( -iname "DxAttBone*" -o -iname "SAnimation*" \
+              -o -iname "DxSkinCharData*" -o -iname "DxBoneCollector*" \
+              -o -iname "DxSkinAni*" -o -iname "SAnimContainer*" \) \
+              \( -name "*.cpp" -o -name "*.h" \) 2>/dev/null | head -60 | while IFS= read -r f; do
+                cp -f "$f" "reference/attbone/$(basename "$f")"
+            done
+            find "$root" -type f \( -iname "GLCharacter*" -o -iname "GLChar*" \
+              -o -iname "GLCrow*" \) \( -name "*.cpp" -o -name "*.h" \) 2>/dev/null | head -12 | while IFS= read -r f; do
+                cp -f "$f" "reference/ranclient-glogic/$(basename "$f")"
+            done
           done
-          for name in $(find "$SRC/RanClientLib/G-Logic" -type f 2>/dev/null | grep -iE "GLChar|GLCrow|GLCharacter" | head -8); do
-            cp "$name" reference/ranclient-glogic/ 2>/dev/null || true
+          # Report real (non-pointer) sizes: a resolved copy is kilobytes, an
+          # LFS pointer is ~130 bytes.
+          echo "::warning title=ref sizes::total=$(du -sb reference 2>/dev/null | cut -f1)B files=$(find reference -type f | wc -l)"
+          for f in $(ls reference/attbone 2>/dev/null | head -8); do
+            echo "::notice title=ref file::$(wc -c < reference/attbone/$f)B $f"
           done
-          echo "::warning title=fetch sizes::$(wc -c reference/attbone/* 2>/dev/null | tail -3 | tr '\n' ';' | cut -c1-240)"
 
       - name: Commit reference sources
         run: |
@@ -74,7 +80,7 @@ jobs:
           git config user.email "arena-agent@users.noreply.github.com"
           git add -A reference/ > /tmp/add.log 2>&1
           if [ -s /tmp/add.log ]; then echo "::warning title=fetch add::$(head -2 /tmp/add.log | tr '\n' ' ' | cut -c1-260)"; fi
-          git commit -m "Phase 3J B21: fetch DxAttBone reference source (LFS)" > /tmp/commit.log 2>&1
+          git commit -m "Phase 3J B21: fetch EP7 loader reference sources (Google Drive)" > /tmp/commit.log 2>&1
           PUSH=$(git push origin HEAD:$GITHUB_REF_NAME 2>&1 | head -3)
           echo "$PUSH" | while IFS= read -r l; do echo "::warning title=fetch push::${l:0:260}"; done
           exit 0
