@@ -717,7 +717,11 @@ int main(int argc, char** argv) {
         if (path.empty()) continue;
         if (IsArchiveName(path)) {
             archives.push_back(path);
-        } else if (IsCharacterAssetName(path) && IsInCharacterDataPath(path)) {
+        } else if (IsCharacterAssetName(path) &&
+                   (IsInCharacterDataPath(path) ||
+                    // Base skeletons (.X/.skt) ship loose outside the known data
+                    // dirs in some distributions -- accept them from any path.
+                    EndsWithNoCase(path, ".x") || EndsWithNoCase(path, ".skt"))) {
             looseFiles.push_back(path);
         } else if (IsCharacterAssetName(path)) {
             ++skippedUnrelated;
