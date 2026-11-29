@@ -84,10 +84,10 @@ jobs:
           while IFS= read -r fdl; do
             echo "::warning title=bin window (B21)::${fdl#*  }"
           done
-        reasons=$(grep -E '^ +[0-9]+ x ' phase3j_authentic_assets.log 2>/dev/null | head -6 | tr "\n" ";" || true)
-        if [ -n "$reasons" ]; then
-          echo "::warning title=Asset verification - failure reasons::${reasons}"
-        fi
+        grep -E '^ +[0-9]+ x ' phase3j_authentic_assets.log 2>/dev/null | head -10 |
+          while IFS= read -r rl; do
+            echo "::warning title=failure bucket::${rl#*  }"
+          done
         exit 0
 
     - name: Dump cps 0x0110+ evidence (B21)

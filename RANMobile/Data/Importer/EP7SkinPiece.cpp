@@ -21,6 +21,11 @@ constexpr uint32_t kMaxPathString = 1024;        // MAX_PATH is 260 in Win32; be
 constexpr uint32_t kMaxMaterials = 64;
 constexpr uint32_t kMaxTraces = 4096;
 constexpr uint32_t kMaxEffects = 4096;
+// Stream-alignment bound only: the original consumes whatever length the file
+// declares with no cap at all.  Real texture paths are < 260 chars; 1 MiB keeps
+// a malformed length from forcing a giant allocation while never triggering on
+// authentic files.
+constexpr uint32_t kMaxHugeString = 1u << 20;
 
 bool ReadPathString(ep7byte::Stream& s, std::string& out, const char* what) {
     uint32_t len = 0;
@@ -150,13 +155,29 @@ EP7SkinPieceInfo ParseNewLayout(ep7byte::Stream& s, uint32_t /*version*/, EP7Ski
                     info.error = "truncated material texture length";
                     return info;
                 }
-                if (len > kMaxPathString) {
+                // Original behaviour: consume EXACTLY the declared length with no
+                // validation (CI showed 214 authentic files declaring slot strings
+                // longer than any real path).  Only an abuse bound is imposed.
+                if (len > kMaxHugeString) {
                     info.error = "material texture name exceeds sanity limit";
                     return info;
                 }
-                if (len > 0 && !s.ReadFixedString(len, *slots[slot])) {
+                std::string& slotStr = *slots[slot];
+                if (len > 0 && !s.ReadFixedString(len, slotStr)) {
                     info.error = "truncated material texture name";
                     return info;
+                }
+                if (slotStr.size() > kMaxPathString) {
+                    // Longer than any real path: keep the printable prefix for the
+                    // engine surface; the stream stays aligned either way.
+                    std::string trimmed;
+                    for (char c : slotStr) {
+                        const auto uc = static_cast<unsigned char>(c);
+                        if (c == '\0' || uc < 0x20 || uc >= 0x7F) break;
+                        if (trimmed.size() >= kMaxPathString) break;
+                        trimmed.push_back(c);
+                    }
+                    slotStr.swap(trimmed);
                 }
             }
             if (!s.ReadU32(mat.tailDword)) {
