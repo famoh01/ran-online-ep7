@@ -89,8 +89,10 @@ EP7CharacterAsset EP7CharacterLoader::LoadCharacter(const std::vector<uint8_t>& 
         }
 
         // Piece type must agree with the slot it was named in, otherwise the .chf is
-        // inconsistent and we refuse to silently rename it.
-        if (PieceIndex(piece.info.pieceType) != slot) {
+        // inconsistent and we refuse to silently rename it.  The 0x0108+ .cps layout
+        // no longer stores a piece type at all, so the check only applies when the
+        // file actually carried one.
+        if (piece.info.hasPieceType && PieceIndex(piece.info.pieceType) != slot) {
             piece.error = "cps piece type disagrees with .chf slot: " + pieceName;
             continue;
         }

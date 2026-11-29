@@ -25,6 +25,7 @@
 #include "../Data/Importer/EP7SkinPiece.h"
 #include "../Data/Importer/EP7SkinnedMesh.h"
 #include "../Data/Importer/EP7XFile.h"
+#include "ep7_authentic_cps_samples.h"
 #include "../Engine/Camera/MobileCamera.h"
 #include "../Engine/Scene/EP7CharacterScene.h"
 
@@ -1084,9 +1085,10 @@ void TestSkinPiece() {
 
     // Version gating: DxSkinPiece::LoadPiece implements 0x0101..0x0107 and sends everything
     // else to its "Can't Load Skin object" error path (DxSkinPieceContainer.cpp:934-943).
-    // 0x0100 is below the oldest implemented branch, 0x0108 above the current VERSION, so
-    // both must be rejected. The version is the first payload DWORD (absolute offset 128).
-    for (uint32_t bad : {0x00000100u, 0x00000108u, 0x00000200u}) {
+    // The new-writer layouts (0x0108/0x0109/0x0110/0x0116, B21) are admitted as well.
+    // 0x0100 is below the oldest implemented branch, and 0x010A / 0x0200 are not
+    // admitted, so all three must be rejected. The version is the first payload DWORD.
+    for (uint32_t bad : {0x00000100u, 0x0000010Au, 0x00000200u}) {
         std::vector<uint8_t> other = bytes;
         other[132] = static_cast<uint8_t>(bad & 0xFF);
         other[133] = static_cast<uint8_t>((bad >> 8) & 0xFF);
@@ -4156,6 +4158,119 @@ void TestRccArchive() {
     J_CHECK_MSG(true, "archive survived truncation + corruption sweep");
 }
 
+// B21: the 0x0108+ writer layouts, verified against COMPLETE authentic files
+// captured from the release pack (see ep7_authentic_cps_samples.h).  Each parse
+// must consume the file exactly to EOF -- the schema walk in the generator
+// proved there are no slack bytes.
+void TestSkinPieceNewWriterLayouts() {
+    Section(".cps 0x0108/0x0109 authentic new-writer layout");
+
+    {
+        Section(".cps 0x0108 mob_gainun_head_n.cps (authentic, complete)");
+        const std::vector<uint8_t> bytes(RANMobile::AuthSamples::kAuthenticGainunCps,
+                                         RANMobile::AuthSamples::kAuthenticGainunCps +
+                                             RANMobile::AuthSamples::kAuthenticGainunCpsLen);
+        J_CHECK(bytes.size() == 1389u);
+
+        RANMobile::ep7byte::Stream s;
+        s.Attach(bytes, false);
+        std::string fileType;
+        uint32_t fileId = 0;
+        J_CHECK(s.ReadFileType(fileType, fileId));
+        const RANMobile::EP7SkinPieceInfo info = RANMobile::EP7SkinPieceReader::Parse(s);
+        J_CHECK_MSG(info.valid, info.error);
+        J_CHECK(info.fileVersion == 0x00000108u);
+        J_CHECK(info.refCount == 0u);
+        J_CHECK(info.xFileName == "b_mob_gainun.X");
+        J_CHECK(info.skeletonFile == "s_mob_gainunbody.X");
+        J_CHECK(info.meshName == "mob_gainun_body[Mesh]");
+        J_CHECK(!info.hasPieceType);      // the type is no longer stored on disk
+        J_CHECK(!info.hasWeaponWhereBack);
+        J_CHECK(info.materials.size() == 1u);
+        J_CHECK(info.materials[0].texture == "mob_gainun_d.dds");     // first non-empty slot
+        J_CHECK(info.materials[0].textureSlot2.empty());
+        J_CHECK(info.materials[0].textureSlot3 == "mob_gainun_d.dds");
+        J_CHECK(info.materials[0].hasTailDword);
+        J_CHECK(info.materials[0].tailDword == 0u);
+        J_CHECK(info.traces.empty());
+        J_CHECK(info.effectCount == 1u);
+        J_CHECK(info.effectsPresent);
+        J_CHECK(info.effectsParsed == 1u);  // self-describing block, skipped
+        J_CHECK(info.flag == 0u);
+        J_CHECK(info.hasTailValue);
+        J_CHECK(info.tailValue == 1u);
+        J_CHECK_MSG(s.Remaining() == 0u, "0x0108 walk must end exactly at EOF");
+    }
+
+    {
+        Section(".cps 0x0109 w_cos_maid_bend.cps (authentic, complete)");
+        const std::vector<uint8_t> bytes(RANMobile::AuthSamples::kAuthenticMaidCps,
+                                         RANMobile::AuthSamples::kAuthenticMaidCps +
+                                             RANMobile::AuthSamples::kAuthenticMaidCpsLen);
+        J_CHECK(bytes.size() == 229u);
+
+        RANMobile::ep7byte::Stream s;
+        s.Attach(bytes, false);
+        std::string fileType;
+        uint32_t fileId = 0;
+        J_CHECK(s.ReadFileType(fileType, fileId));
+        const RANMobile::EP7SkinPieceInfo info = RANMobile::EP7SkinPieceReader::Parse(s);
+        J_CHECK_MSG(info.valid, info.error);
+        J_CHECK(info.fileVersion == 0x00000109u);
+        J_CHECK(info.refCount == 0u);
+        J_CHECK(info.xFileName == "b_w.X");
+        J_CHECK(info.skeletonFile == "s_w_cos_maid.x");
+        J_CHECK(info.meshName == "hair[Mesh]");
+        J_CHECK(info.materials.size() == 1u);
+        J_CHECK(info.materials[0].texture.empty());   // all three slots empty
+        J_CHECK(info.materials[0].tailDword == 8u);
+        J_CHECK(info.traces.empty());
+        J_CHECK(info.effectCount == 0u);
+        J_CHECK(!info.effectsPresent);
+        J_CHECK(info.flag == 0u);
+        J_CHECK(info.tailValue == 1u);
+        J_CHECK_MSG(s.Remaining() == 0u, "0x0109 walk must end exactly at EOF");
+    }
+
+    // Truncation sweep on the authentic 0x0109 file: every cut must fail cleanly.
+    const std::vector<uint8_t> maid(RANMobile::AuthSamples::kAuthenticMaidCps,
+                                    RANMobile::AuthSamples::kAuthenticMaidCps +
+                                        RANMobile::AuthSamples::kAuthenticMaidCpsLen);
+    for (size_t cut : {size_t(133), size_t(150), size_t(180), size_t(200), size_t(224), size_t(228)}) {
+        std::vector<uint8_t> chopped(maid.begin(), maid.begin() + static_cast<long>(cut));
+        const RANMobile::EP7SkinPieceInfo info =
+            RANMobile::EP7SkinPieceReader::ParseFromBytes(chopped, false);
+        J_CHECK(!info.valid);
+        J_CHECK(!info.error.empty());
+    }
+
+    // Corruption sweep: single-byte mutations must never crash.
+    for (size_t at : {size_t(132), size_t(140), size_t(169), size_t(188), size_t(204)}) {
+        std::vector<uint8_t> mutated = maid;
+        mutated[at] = static_cast<uint8_t>(mutated[at] ^ 0xA5);
+        RANMobile::EP7SkinPieceInfo info =
+            RANMobile::EP7SkinPieceReader::ParseFromBytes(mutated, false);
+        (void)info;  // any outcome is acceptable except a crash
+    }
+
+    // Unadmitted new-writer versions stay rejected.
+    {
+        const std::vector<uint8_t> gainun(
+            RANMobile::AuthSamples::kAuthenticGainunCps,
+            RANMobile::AuthSamples::kAuthenticGainunCps + RANMobile::AuthSamples::kAuthenticGainunCpsLen);
+        for (uint32_t bad : {0x0000010Au, 0x00000111u, 0x00000200u}) {
+            std::vector<uint8_t> other = gainun;
+            other[132] = static_cast<uint8_t>(bad & 0xFF);
+            other[133] = static_cast<uint8_t>((bad >> 8) & 0xFF);
+            other[134] = static_cast<uint8_t>((bad >> 16) & 0xFF);
+            other[135] = static_cast<uint8_t>((bad >> 24) & 0xFF);
+            const RANMobile::EP7SkinPieceInfo info =
+                RANMobile::EP7SkinPieceReader::ParseFromBytes(other, false);
+            J_CHECK(!info.valid);
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -4165,6 +4280,7 @@ int main() {
     TestSkinnedMesh();
     TestSkinPiece();
     TestSkinPieceTraceInfluence();
+    TestSkinPieceNewWriterLayouts();
     TestSkinPieceLegacyVersions();
     TestSkinPieceInfluenceSizeAccounting();
     TestCharacterFile();

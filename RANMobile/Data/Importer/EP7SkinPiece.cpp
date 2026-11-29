@@ -32,6 +32,23 @@ bool ReadPathString(ep7byte::Stream& s, std::string& out, const char* what) {
     return s.ReadFixedString(len, out);
 }
 
+// 0x0108+ writer: string lengths INCLUDE the trailing NUL.  Both authentic
+// samples carry complete references, but a 0 length is well-formed for an empty
+// one, so the new layout accepts it (the legacy reader rejects length 0).
+bool ReadLenientString(ep7byte::Stream& s, std::string& out, const char* what) {
+    uint32_t len = 0;
+    if (!s.ReadU32(len)) return false;
+    if (len > kMaxPathString) {
+        s.Fail(std::string("invalid ") + what + " length");
+        return false;
+    }
+    if (len == 0) {
+        out.clear();
+        return true;
+    }
+    return s.ReadFixedString(len, out);
+}
+
 // SVERTEXINFLU::LoadFile (DxSkinMeshContainer9.cpp:94)
 //   DWORD dwVer, DWORD dwSize;  if (dwVer == VERSION) { index, vector, normal, numBone,
 //   bones[numBone], weights[numBone] } else SetOffSet(GetfTell() + dwSize).
@@ -72,6 +89,186 @@ bool ReadVertexInfluence(ep7byte::Stream& s, EP7VertexInfluence& out) {
     return true;
 }
 
+// 0x0108+ writer layout (EP7SkinPiece.h documents the schema and the two complete
+// authentic samples it was verified against).  Differences from the legacy flow:
+//   - no EMPIECECHAR piece type and no weaponWhereBack on disk,
+//   - string references may be empty (length 0),
+//   - SMATERIAL_PIECE VERSION 0x0101 stores three texture slots + one DWORD,
+//   - effects are self-describing blocks (TypeID, version, size) that are skipped,
+//   - an extra DWORD follows m_dwFlag.
+EP7SkinPieceInfo ParseNewLayout(ep7byte::Stream& s, uint32_t /*version*/, EP7SkinPieceInfo info) {
+    if (!s.ReadU32(info.refCount)) {
+        info.error = "truncated .cps ref count";
+        return info;
+    }
+
+    if (!ReadLenientString(s, info.xFileName, "mesh path")) {
+        info.error = "invalid .cps mesh path";
+        return info;
+    }
+    if (!ReadLenientString(s, info.skeletonFile, "skeleton path")) {
+        info.error = "invalid .cps skeleton path";
+        return info;
+    }
+    if (!ReadLenientString(s, info.meshName, "mesh name")) {
+        info.error = "invalid .cps mesh name";
+        return info;
+    }
+    info.hasPieceType = false;
+    info.hasWeaponWhereBack = false;
+
+    uint32_t materialCount = 0;
+    if (!s.ReadU32(materialCount)) {
+        info.error = "truncated .cps material count";
+        return info;
+    }
+    if (materialCount > kMaxMaterials) {
+        info.error = ".cps material count exceeds sanity limit";
+        return info;
+    }
+    info.materials.reserve(materialCount);
+    for (uint32_t i = 0; i < materialCount; ++i) {
+        EP7MaterialPiece mat;
+        uint32_t matVersion = 0;
+        uint32_t matBlock = 0;
+        if (!s.ReadU32(matVersion) || !s.ReadU32(matBlock)) {
+            info.error = "truncated material block header";
+            return info;
+        }
+        if (matVersion == EP7MaterialPiece::kVersion101) {
+            // Three length-prefixed texture slots.  In both authentic samples the
+            // slot lengths sum EXACTLY to dwBLOCK; enforce that so a malformed
+            // block cannot desynchronise the stream.
+            std::string* slots[3] = {&mat.texture, &mat.textureSlot2, &mat.textureSlot3};
+            uint32_t consumed = 0;
+            for (int slot = 0; slot < 3; ++slot) {
+                uint32_t len = 0;
+                if (!s.ReadU32(len)) {
+                    info.error = "truncated material texture length";
+                    return info;
+                }
+                if (len > kMaxPathString || len > matBlock) {
+                    info.error = "material texture slot exceeds block size";
+                    return info;
+                }
+                if (len > 0 && !s.ReadFixedString(len, *slots[slot])) {
+                    info.error = "truncated material texture name";
+                    return info;
+                }
+                consumed += 4 + len;
+            }
+            if (consumed != matBlock) {
+                info.error = "material texture slots do not fill the block";
+                return info;
+            }
+            if (!s.ReadU32(mat.tailDword)) {
+                info.error = "truncated material tail dword";
+                return info;
+            }
+            mat.hasTailDword = true;
+            // The engine consumes the first non-empty slot (the authentic sample
+            // carries its diffuse texture in the third slot).
+        } else if (matVersion == EP7MaterialPiece::kVersion) {
+            uint32_t texLen = 0;
+            if (!s.ReadU32(texLen)) {
+                info.error = "truncated material texture length";
+                return info;
+            }
+            if (texLen > kMaxPathString) {
+                info.error = "material texture name exceeds sanity limit";
+                return info;
+            }
+            if (texLen > 0 && !s.ReadFixedString(texLen, mat.texture)) {
+                info.error = "truncated material texture name";
+                return info;
+            }
+            if (!s.ReadU32(mat.flags) || !s.ReadU32(mat.zBias)) {
+                info.error = "truncated material flags";
+                return info;
+            }
+            mat.zBiasScaled = static_cast<float>(mat.zBias) * 0.00001f;
+        } else {
+            // Original behaviour: skip the unknown block by its declared size.
+            if (!s.Skip(matBlock)) {
+                info.error = "material skip past end of buffer";
+                return info;
+            }
+        }
+        // Engine-facing texture: first non-empty slot.
+        if (mat.texture.empty()) {
+            if (!mat.textureSlot2.empty()) {
+                mat.texture = mat.textureSlot2;
+            } else if (!mat.textureSlot3.empty()) {
+                mat.texture = mat.textureSlot3;
+            }
+        }
+        info.materials.push_back(std::move(mat));
+    }
+
+    uint32_t traceCount = 0;
+    if (!s.ReadU32(traceCount)) {
+        info.error = "truncated trace count";
+        return info;
+    }
+    if (traceCount > kMaxTraces) {
+        info.error = "trace count exceeds sanity limit";
+        return info;
+    }
+    info.traces.reserve(traceCount);
+    for (uint32_t i = 0; i < traceCount; ++i) {
+        EP7TracePoint trace;
+        if (!ReadLenientString(s, trace.name, "trace name")) {
+            info.error = "truncated trace name";
+            return info;
+        }
+        if (!ReadVertexInfluence(s, trace.influence)) {
+            info.error = "truncated trace vertex influence";
+            return info;
+        }
+        info.traces.push_back(std::move(trace));
+    }
+
+    if (!s.ReadU32(info.effectCount)) {
+        info.error = "truncated effect count";
+        return info;
+    }
+    if (info.effectCount > kMaxEffects) {
+        info.error = "effect count exceeds sanity limit";
+        return info;
+    }
+    info.effectsPresent = (info.effectCount != 0);
+    for (uint32_t i = 0; i < info.effectCount; ++i) {
+        // Self-describing effect block: TypeID, version, byte size, payload.
+        // Verified against the authentic 0x0108 sample (TypeID 26, ver 0x0102,
+        // size 1108).  The payload is skipped, never interpreted.
+        uint32_t typeID = 0;
+        uint32_t effVersion = 0;
+        uint32_t effSize = 0;
+        if (!s.ReadU32(typeID) || !s.ReadU32(effVersion) || !s.ReadU32(effSize)) {
+            info.error = "truncated effect block header";
+            return info;
+        }
+        if (!s.Skip(effSize)) {
+            info.error = "effect block skip past end of buffer";
+            return info;
+        }
+        ++info.effectsParsed;
+    }
+
+    if (!s.ReadU32(info.flag)) {
+        info.error = "truncated piece flag";
+        return info;
+    }
+    if (!s.ReadU32(info.tailValue)) {
+        info.error = "truncated piece tail dword";
+        return info;
+    }
+    info.hasTailValue = true;
+
+    info.valid = true;
+    return info;
+}
+
 }  // namespace
 
 EP7SkinPieceInfo EP7SkinPieceReader::ParseFromBytes(const std::vector<uint8_t>& bytes, bool compByteEncoded) {
@@ -104,9 +301,9 @@ EP7SkinPieceInfo EP7SkinPieceReader::Parse(ep7byte::Stream& s) {
     }
     info.fileVersion = version;
 
-    // Every branch DxSkinPiece::LoadPiece implements.  The source accepts 0x0101 up to the
-    // current VERSION (0x0107); anything else falls through to its "Can't Load Skin object"
-    // error path (DxSkinPieceContainer.cpp:934-943).
+    // Every branch DxSkinPiece::LoadPiece implements in the available source snapshot
+    // (0x0101..0x0107), plus the new-writer layouts observed in authentic EP7 packs
+    // (0x0108/0x0109/0x0110/0x0116).  Anything else is rejected.
     const bool known = (version == EP7SkinPieceReader::kVersion107 ||
                         version == EP7SkinPieceReader::kVersion106 ||
                         version == EP7SkinPieceReader::kVersion105 ||
@@ -114,9 +311,17 @@ EP7SkinPieceInfo EP7SkinPieceReader::Parse(ep7byte::Stream& s) {
                         version == EP7SkinPieceReader::kVersion103 ||
                         version == EP7SkinPieceReader::kVersion102 ||
                         version == EP7SkinPieceReader::kVersion101);
-    if (!known) {
-        info.error = "unsupported .cps version (expected 0x0101..0x0107)";
+    const bool newLayout = (version == EP7SkinPieceReader::kVersion108 ||
+                            version == EP7SkinPieceReader::kVersion109 ||
+                            version == EP7SkinPieceReader::kVersion110 ||
+                            version == EP7SkinPieceReader::kVersion116);
+    if (!known && !newLayout) {
+        info.error = "unsupported .cps version (expected 0x0101..0x0116)";
         return info;
+    }
+
+    if (newLayout) {
+        return ParseNewLayout(s, version, std::move(info));
     }
 
     // Layout switches, each taken directly from the version's branch in LoadPiece.
