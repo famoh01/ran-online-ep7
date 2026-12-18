@@ -3,6 +3,11 @@ name: Build EP7 Win32 EXE (collect binaries)
 # สร้างไฟล์ .exe / .dll สำหรับ Server + Client จาก Source ต้นฉบับ บน windows-latest
 # แล้ว commit ไฟล์ที่คอมไพล์ได้ลงโฟลเดอร์ bin_release/ ของ branch ที่สั่งรัน
 on:
+  push:
+    branches:
+      - arena/abf5563f-ran-online-ep7
+    paths:
+      - '.github/workflows/build-exe-win32.yml'
   workflow_dispatch:
     inputs:
       configuration:
@@ -147,7 +152,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Commit binaries back to this branch
-        if: always() && inputs.commit_binaries
+        if: always() && (inputs.commit_binaries == null || inputs.commit_binaries)
         shell: pwsh
         run: |
           if (-not (Test-Path bin_release) -or -not (Get-ChildItem bin_release)) {
