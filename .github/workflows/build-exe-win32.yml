@@ -1,7 +1,7 @@
 name: Build EP7 Win32 EXE (collect binaries)
 
 # สร้างไฟล์ .exe / .dll สำหรับ Server + Client จาก Source ต้นฉบับ บน windows-latest
-# แล้ว commit ไฟล์ที่คอมไพล์ได้ลงโฟลเดอร์ bin_release/ ของ branch ที่สั่งรัน
+# แล้ว commit ไฟล์ที่คอมไพล์ได้ลงโฟลเดอร์ bin_release/ ของ branch ที่สั่งรัน (ถ้า repo อนุญาต Actions = Read and write)
 on:
   push:
     branches:
