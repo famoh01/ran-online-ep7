@@ -1,0 +1,162 @@
+name: Build EP7 Win32 EXE (collect binaries)
+
+# สร้างไฟล์ .exe / .dll สำหรับ Server + Client จาก Source ต้นฉบับ บน windows-latest
+# แล้ว commit ไฟล์ที่คอมไพล์ได้ลงโฟลเดอร์ bin_release/ ของ branch ที่สั่งรัน
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: 'Solution configuration'
+        required: true
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Release_Thailand
+          - Release_Global
+          - Debug
+      commit_binaries:
+        description: 'Commit compiled exe/dll back to this branch'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-win32:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup MSBuild (VS2022)
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Prepare ODBC headers (legacy sql/include)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "sql/include" | Out-Null
+          $sdkRoot = "C:\Program Files (x86)\Windows Kits\10\Include"
+          $sdk = Get-ChildItem $sdkRoot -Directory |
+                 Where-Object { $_.Name -match '^10\.\d' } |
+                 Sort-Object Name -Descending | Select-Object -First 1
+          Write-Host "Using SDK: $($sdk.FullName)"
+          foreach ($h in @('sql.h','sqlext.h','sqltypes.h','sqlucode.h','odbcinst.h')) {
+            Copy-Item "$($sdk.FullName)\um\$h" sql/include/ -ErrorAction SilentlyContinue
+          }
+          Get-ChildItem sql/include
+
+      - name: Mark build start time
+        shell: pwsh
+        run: |
+          (Get-Date).ToString('o') | Set-Content build_started.txt
+          Write-Host "started: $(Get-Content build_started.txt)"
+
+      - name: Build solution (Win32 / ${{ inputs.configuration }})
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build_logs | Out-Null
+          msbuild Smtm2022.sln /m /v:m `
+            /p:Configuration=${{ inputs.configuration || 'Release' }} /p:Platform=Win32 `
+            /flp:LogFile=build_logs/solution.log`;Verbosity=normal
+          Write-Host "msbuild exit code: $LASTEXITCODE"
+
+      - name: Build individual server projects (fallback, continue-on-error)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $cfgs = @(@('LoginServer','LoginServer'), @('SessionServer','SessionServer'), @('AgentServer','AgentServer'), @('FieldServer','FieldServer'), @('GameServer','GameServer'), @('BoardServer','BoardServer'), @('MinWebLauncher','MinWebLauncher'), @('AutoPatchMan','AutoPatchMan'), @('PatchPrimeMan','PatchPrimeMan'), @('RanOnlienInstaller','RanOnlienInstaller'))
+          foreach ($p in $cfgs) {
+            if (Test-Path "$($p[0])\$($p[1]).vcxproj") {
+              Write-Host "=== $($p[1]) ==="
+              msbuild "$($p[0])\$($p[1]).vcxproj" /m /v:m `
+                /p:Configuration=${{ inputs.configuration || 'Release' }} /p:Platform=Win32 `
+                /flp:LogFile=build_logs/$($p[1]).log`;Verbosity=normal
+              Write-Host "$($p[1]) exit: $LASTEXITCODE"
+            }
+          }
+
+      - name: Collect compiled exe/dll (only files produced by this run)
+        if: always()
+        shell: pwsh
+        run: |
+          $start = [datetime]::Parse((Get-Content build_started.txt))
+          New-Item -ItemType Directory -Force -Path bin_release | Out-Null
+          $seen = @{}
+          $roots = @('_RBuildData','_DBuildData','_Bin','Bin','Release','Debug')
+          $extra = Get-ChildItem -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'Release') }
+          $targets = @()
+          foreach ($r in $roots) { if (Test-Path $r) { $targets += (Get-Item $r).FullName } }
+          foreach ($d in $extra) {
+            $targets += (Join-Path $d.FullName 'Release')
+            $targets += (Join-Path $d.FullName 'Debug')
+          }
+          foreach ($t in $targets) {
+            if (-not (Test-Path $t)) { continue }
+            Get-ChildItem -Recurse $t -Include *.exe,*.dll -File -ErrorAction SilentlyContinue | ForEach-Object {
+              if ($_.LastWriteTime -ge $start -and -not $seen.ContainsKey($_.Name)) {
+                $seen[$_.Name] = $true
+                Copy-Item $_.FullName (Join-Path 'bin_release' $_.Name) -Force
+                Write-Host "collected: $($_.Name) ($([math]::Round($_.Length/1KB)) KB)"
+              }
+            }
+          }
+          # runtime DLLs ที่ตัวเกม/เซิร์ฟเวอร์ต้องใช้วางข้าง exe
+          $runtime = @(
+            '=Library\ggauth.dll','=Library\ggsrvdll.dll','=Library\zlib1.dll',
+            '=TbbLib\bin\tbb.dll','=TbbLib\bin\tbbmalloc.dll',
+            '=DLL\ntwdblib.DLL','=DLL\CABINET.DLL'
+          )
+          foreach ($f in $runtime) {
+            if (Test-Path $f) {
+              Copy-Item $f bin_release\ -Force
+              Write-Host "runtime: $f"
+            } else { Write-Host "MISSING runtime: $f" }
+          }
+          Write-Host "=== bin_release ==="
+          if (Test-Path bin_release) { Get-ChildItem bin_release | Select-Object Name,Length | Format-Table -AutoSize | Out-String | Write-Host }
+
+      - name: Write build summary
+        if: always()
+        shell: pwsh
+        run: |
+          $exes = if (Test-Path bin_release) { (Get-ChildItem bin_release -Include *.exe -Recurse -File).Count } else { 0 }
+          "EXE_COUNT=$exes" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "### Win32 EXE build: $exes exe produced" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (Test-Path bin_release) { Get-ChildItem bin_release | Format-Table Name,Length | Out-String | Out-File -Append $env:GITHUB_STEP_SUMMARY }
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ep7-win32-build-logs
+          path: build_logs/
+          if-no-files-found: ignore
+
+      - name: Upload binaries as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ran-ep7-win32-binaries
+          path: bin_release/
+          if-no-files-found: ignore
+
+      - name: Commit binaries back to this branch
+        if: always() && inputs.commit_binaries
+        shell: pwsh
+        run: |
+          if (-not (Test-Path bin_release) -or -not (Get-ChildItem bin_release)) {
+            Write-Host "no binaries to commit"; exit 0
+          }
+          git config user.name "EP7 CI Builder"
+          git config user.email "ci@famoh01.invalid"
+          git add -f bin_release
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { Write-Host "nothing to commit"; exit 0 }
+          git commit -m "ci(win32): add MSBuild Release binaries (exe/dll)"
+          git push origin "HEAD:${{ github.ref_name }}"
