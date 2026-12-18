@@ -8,7 +8,7 @@
 
 | ลำดับ | สิ่งที่ขาด | ระดับความสำคัญ | หาได้จากไหน |
 |---|---|---|---|
-| 1 | ไฟล์ `.exe` ของเซิร์ฟเวอร์/ไคลเอนต์ | 🔴 สูง (ขาดแล้วรันไม่ได้) | คอมไพล์เอง (`02_BUILD_EXE_TH.md`) หรือ CI `bin_release/` |
+| 1 | ไฟล์ `.exe` ของเซิร์ฟเวอร์/ไคลเอนต์ | 🔴 สูง (ขาดแล้วรันไม่ได้) | **CI คอมไพล์ให้แล้ว** (artifact `ran-ep7-win32-binaries` 23.19 MB, run `50223219270`) → โหลดจาก Actions หรือคอมไพล์เอง |
 | 2 | ข้อมูลเกม (map/model/texture/item/quest) | 🔴 สูง | `RAN-EP7-Client-TH.zip.part00+part01` (GitHub Release) |
 | 3 | ฐานข้อมูล MSSQL (`.bak` 4 ตัว) | 🔴 สูง | `RAN-EP7-ServerDBTools.zip` หรือรีโป Complete-Files |
 | 4 | Config เซิร์ฟเวอร์ (`.cfg` / `.ini`) | 🟠 กลาง | ในชุด `ServerDBTools` หรือเขียนเองตาม `03_SERVER_INSTALL_TH.md` |
@@ -27,10 +27,15 @@
 **วิธีที่ 1 — คอมไพล์เอง (แนะนำ):** ตาม `02_BUILD_EXE_TH.md`
 ต้องมี Visual Studio 2022 + MFC + DirectX SDK (June 2010)
 
-**วิธีที่ 2 — ใช้ GitHub Actions:**
+**วิธีที่ 2 — ใช้ GitHub Actions (ยืนยันแล้วว่าได้ผล):**
 Actions → *Build EP7 Win32 EXE (collect binaries)* → Run workflow
-ผลลัพธ์จะถูก commit ลงโฟลเดอร์ `bin_release/` ของ branch (และมี artifact `ran-ep7-win32-binaries`)
-ไฟล์ที่ได้จะถูกแนบไว้ใน PART0 ของชุดนี้ (`00_START_HERE/bin_release/`) เมื่อ build สำเร็จ
+
+ผลการรันจริง 2026-12-18 (run `50223219270`): คอมไพล์สำเร็จ ได้ artifact **`ran-ep7-win32-binaries` 23.19 MB**
+ขั้น commit กลับเข้า `bin_release/` ล้มเหลวเพราะสิทธิ์ Actions เป็น Read-only
+→ โหลด artifact จากหน้า run หรือเปิด **Settings → Actions → General → Workflow permissions = Read and write** แล้วรันใหม่
+
+หมายเหตุ: การดาวน์โหลด artifact จากสภาพแวดล้อมของ Agent ถูกบล็อก (โดเมน `*.blob.core.windows.net` ไม่อยู่ใน allowlist)
+จึงแนบไฟล์ที่คอมไพล์ได้ไว้ในชุดนี้ไม่ได้ — ต้องกดดาวน์โหลดเองจาก GitHub 1 ครั้ง
 
 ### 2.2 ข้อมูลเกม
 

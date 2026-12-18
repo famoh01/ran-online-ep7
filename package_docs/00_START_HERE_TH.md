@@ -22,6 +22,7 @@
 | `RAN-EP7-PART4_TOOLS-BUILD.zip` | `Smtm.sln Smtm2022.sln Directory.Build.props tools/ .github/ docs/ =documents/ BugTrap/ ErrorReport/ XCrashReport/ CrashExplorer/` | ไฟล์ Solution/สคริปต์ build/เครื่องมือ crash report |
 | `RAN-EP7-PART5_MOBILE-ANDROID.zip` | `RANMobile/` | โปรเจกต์มือถือ (C++ + OpenGL ES 3.0 + Android) |
 | `RAN-EP7-PART6_DOCS-REPORTS.zip` | รายงาน `.md` ทั้งหมด 50 ไฟล์ + `SOURCE_MANIFEST.csv` ฯลฯ | ประวัติการทำงาน/รายงานสถานะของโปรเจกต์ |
+| `RAN-EP7-PART7_EXE-TOOLS-WIN32.zip` | `07_EXE_DLL_WIN32/` (โครงสร้าง path เดิม) | **ไฟล์ .exe/.dll ทั้งหมดที่มีในรีโป (25 ไฟล์)** + README + inventory |
 
 > **สำคัญ:** ทุก PART ถูกแพ็กให้ "แตกไฟล์รวมกันในโฟลเดอร์เดียว" แล้วได้โครงสร้างเดิมของรีโป
 > (paths ของ `#include` และ `.vcxproj` จะยังถูกต้อง) เช่น

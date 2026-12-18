@@ -116,6 +116,19 @@ zip_part "RAN-EP7-PART4_TOOLS-BUILD"    "${BUILD_TOOLS[@]}"
 zip_part "RAN-EP7-PART5_MOBILE-ANDROID" RANMobile
 zip_part "RAN-EP7-PART6_DOCS-REPORTS"   "${DOCS[@]}"
 
+# --- PART7: EXE/DLL ที่มีอยู่ในรีโป --------------------------------------------------
+echo "==> PART7 exe/dll"
+rm -rf "$OUT/.p7"; mkdir -p "$OUT/.p7/07_EXE_DLL_WIN32"
+while IFS= read -r f; do
+  mkdir -p "$OUT/.p7/07_EXE_DLL_WIN32/$(dirname "$f")"
+  cp "$f" "$OUT/.p7/07_EXE_DLL_WIN32/$f"
+done < <(git ls-files | grep -iE '\.(exe|dll)$')
+[ -f package_docs/05_EXE_INVENTORY_TH.md ] && cp package_docs/05_EXE_INVENTORY_TH.md "$OUT/.p7/07_EXE_DLL_WIN32/README_EXE_TH.md"
+[ -f "$STAGE/05_EXE_DLL_INVENTORY.csv" ] && cp "$STAGE/05_EXE_DLL_INVENTORY.csv" "$OUT/.p7/07_EXE_DLL_WIN32/"
+( cd "$OUT/.p7" && zip -r -q -9 "$OUT/RAN-EP7-PART7_EXE-TOOLS-WIN32.zip" 07_EXE_DLL_WIN32 )
+echo "  $(du -h "$OUT/RAN-EP7-PART7_EXE-TOOLS-WIN32.zip" | cut -f1)"
+rm -rf "$OUT/.p7"
+
 # --- checksum ---------------------------------------------------------------------
 ( cd "$OUT" && sha256sum RAN-EP7-PART*.zip > SHA256SUMS.txt )
 cp "$OUT/SHA256SUMS.txt" "$STAGE/SHA256SUMS.txt" 2>/dev/null || true

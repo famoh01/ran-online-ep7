@@ -21,3 +21,12 @@ This source code is fully free to download and to use.
 [ranonline_full_ep6_v.789.7z.004](https://www.mediafire.com/file/89916tdv17hxj64/ranonline_full_ep6_v.789.7z.004/file)
 
 [ranonline_patch_ep6_v.789_to_ep7_v.822.exe](https://www.mediafire.com/file/ffk921nrbxccw6e/ranonline_patch_ep6_v.789_to_ep7_v.822.exe/file)
+
+
+---
+
+## แพ็กเกจแจกจ่าย (Client / Server แยกฝั่ง + EXE)
+
+- เอกสารภาษาไทย: `package_docs/` (START HERE, audit, วิธี build .exe, วิธีติดตั้ง server/client)
+- สคริปต์แพ็ก: `bash tools/make_release_package.sh dist` → ได้ `RAN-EP7-PART0..PART7.zip`
+- คอมไพล์ .exe อัตโนมัติ: workflow `build-exe-win32.yml` (Actions → *Build EP7 Win32 EXE*)

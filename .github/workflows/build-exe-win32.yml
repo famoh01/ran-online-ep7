@@ -152,6 +152,8 @@ jobs:
           if-no-files-found: ignore
 
       - name: Commit binaries back to this branch
+        # ไม่ให้ workflow แดงทั้งอันถ้า push ไม่ได้ (เช่น repo ตั้ง Actions เป็น Read-only)
+        continue-on-error: true
         if: always() && (inputs.commit_binaries == null || inputs.commit_binaries)
         shell: pwsh
         run: |
@@ -165,3 +167,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { Write-Host "nothing to commit"; exit 0 }
           git commit -m "ci(win32): add MSBuild Release binaries (exe/dll)"
           git push origin "HEAD:${{ github.ref_name }}"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::push ไม่สำเร็จ — ตรวจว่า Settings > Actions > Workflow permissions = Read and write"
+            "⚠️ push ไม่สำเร็จ: เปิด Settings > Actions > General > Workflow permissions = **Read and write** แล้วรันใหม่ (หรือดาวน์โหลด artifact ran-ep7-win32-binaries จากหน้า run นี้)" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          }

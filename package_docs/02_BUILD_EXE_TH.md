@@ -86,7 +86,12 @@ msbuild AutoPatchMan\AutoPatchMan.vcxproj /p:Configuration=Release /p:Platform=W
 1. เข้า GitHub → repo `famoh01/ran-online-ep7` → แท็บ **Actions**
 2. เลือก **Build EP7 Win32 EXE (collect binaries)** → **Run workflow**
 3. เลือก configuration `Release` → Run
-4. รอประมาณ 15–25 นาที แล้วดูที่โฟลเดอร์ **`bin_release/`** ใน branch (หรือดาวน์โหลด artifact `ran-ep7-win32-binaries`)
+4. รอประมาณ 30–50 นาที แล้วดาวน์โหลด artifact **`ran-ep7-win32-binaries`** จากหน้า run
+
+**ผลทดสอบจริง 2026-12-18 (run `50223219270`):**
+- คอมไพล์ Win32 Release ผ่าน → artifact `ran-ep7-win32-binaries` = **23.19 MB** (มี .exe จริง)
+- ขั้น commit กลับเข้า `bin_release/` ไม่ผ่าน เพราะ repo ตั้ง Actions เป็น **Read-only**
+  → แก้ที่ **Settings → Actions → General → Workflow permissions → Read and write** แล้วรันใหม่
 
 ---
 
